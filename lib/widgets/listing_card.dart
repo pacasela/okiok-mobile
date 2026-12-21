@@ -41,12 +41,8 @@ class ListingCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(OkiMetrics.cardRadius),
         side: BorderSide(
-          color: vip
-              ? c.primary.withValues(alpha: 0.45)
-              : highlighted
-                  ? c.warning.withValues(alpha: 0.55)
-                  : c.outline,
-          width: (vip || highlighted) ? 1.5 : 1,
+          color: highlighted ? c.warning.withValues(alpha: 0.55) : c.outline,
+          width: highlighted ? 1.5 : 1,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -232,9 +228,10 @@ class ListingCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(OkiMetrics.cardRadius),
         boxShadow: [
           BoxShadow(
-            color: c.primary.withValues(alpha: c.isDark ? 0.35 : 0.18),
-            blurRadius: 18,
-            spreadRadius: 1,
+            // У выделенных карточка янтарная — и тень в тон, а не синяя.
+            color: (highlighted ? c.warning : c.primary)
+                .withValues(alpha: c.isDark ? 0.28 : 0.12),
+            blurRadius: 16,
           ),
         ],
       ),
