@@ -1,0 +1,874 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../core/formatters.dart';
+import '../data/api_client.dart';
+import '../data/models.dart';
+import '../state/app_state.dart';
+import '../theme/tokens.dart';
+import '../widgets/app_shell.dart';
+import '../widgets/common.dart';
+import '../widgets/header.dart';
+import '../widgets/listing_card.dart';
+
+class SearchFilters {
+  const SearchFilters({
+    this.categorySlug = '',
+    this.city = '',
+    this.minPrice = '',
+    this.maxPrice = '',
+    this.condition = '',
+    this.onlyWithPhoto = false,
+    this.onlyCompany = false,
+    this.featuredOnly = false,
+  });
+
+  final String categorySlug;
+  final String city;
+  final String minPrice;
+  final String maxPrice;
+  final String condition;
+  final bool onlyWithPhoto;
+  final bool onlyCompany;
+  final bool featuredOnly;
+
+  bool get hasAny =>
+      city.isNotEmpty ||
+      minPrice.isNotEmpty ||
+      maxPrice.isNotEmpty ||
+      condition.isNotEmpty ||
+      onlyWithPhoto ||
+      onlyCompany ||
+      featuredOnly;
+
+  SearchFilters copyWith({
+    String? categorySlug,
+    String? city,
+    String? minPrice,
+    String? maxPrice,
+    String? condition,
+    bool? onlyWithPhoto,
+    bool? onlyCompany,
+    bool? featuredOnly,
+  }) =>
+      SearchFilters(
+        categorySlug: categorySlug ?? this.categorySlug,
+        city: city ?? this.city,
+        minPrice: minPrice ?? this.minPrice,
+        maxPrice: maxPrice ?? this.maxPrice,
+        condition: condition ?? this.condition,
+        onlyWithPhoto: onlyWithPhoto ?? this.onlyWithPhoto,
+        onlyCompany: onlyCompany ?? this.onlyCompany,
+        featuredOnly: featuredOnly ?? this.featuredOnly,
+      );
+}
+
+/// Выдача объявлений и категории — перенос `SearchPage.tsx`:
+/// заголовок, счётчик, чипы фильтров, сортировка и сетка 2 колонки.
+class SearchPage extends StatefulWidget {
+  const SearchPage({super.key, this.args = const {}});
+
+  final Map<String, dynamic> args;
+
+  @override
+  State<SearchPage> createState() => _SearchPageState();
+}
+
+class _SearchPageState extends State<SearchPage> {
+  late SearchFilters _filters;
+  late String _sort;
+  List<Listing> _results = const [];
+  bool _loading = true;
+
+  String get _query => (widget.args['query'] ?? '').toString();
+
+  String get _titleOverride => (widget.args['title'] ?? '').toString();
+
+  @override
+  void initState() {
+    super.initState();
+    _filters = SearchFilters(
+      categorySlug: (widget.args['categorySlug'] ?? '').toString(),
+      city: (widget.args['city'] ?? '').toString(),
+      minPrice: (widget.args['minPrice'] ?? '').toString(),
+      maxPrice: (widget.args['maxPrice'] ?? '').toString(),
+      featuredOnly: asBool(widget.args['featured']),
+      onlyCompany: asBool(widget.args['companyOnly']),
+    );
+    _sort = (widget.args['sort'] ?? 'new').toString();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _load();
+      if (asBool(widget.args['openFilters'])) {
+        _openFilters();
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.args != widget.args) {
+      _filters = SearchFilters(
+        categorySlug: (widget.args['categorySlug'] ?? '').toString(),
+        city: (widget.args['city'] ?? '').toString(),
+        minPrice: (widget.args['minPrice'] ?? '').toString(),
+        maxPrice: (widget.args['maxPrice'] ?? '').toString(),
+        featuredOnly: asBool(widget.args['featured']),
+        onlyCompany: asBool(widget.args['companyOnly']),
+      );
+      _sort = (widget.args['sort'] ?? 'new').toString();
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final state = context.read<AppState>();
+    final minP = double.tryParse(_filters.minPrice.replaceAll(',', '.'));
+    final maxP = double.tryParse(_filters.maxPrice.replaceAll(',', '.'));
+    final res = await state.searchListings(
+      query: _query.isEmpty ? null : _query,
+      categorySlug: _filters.categorySlug.isEmpty ? null : _filters.categorySlug,
+      city: _filters.city.isEmpty ? null : _filters.city,
+      sort: _sort,
+      minPrice: minP,
+      maxPrice: maxP,
+      onlyWithPhoto: _filters.onlyWithPhoto,
+      onlyCompany: _filters.onlyCompany,
+      featuredOnly: _filters.featuredOnly,
+    );
+    if (!mounted) return;
+    setState(() {
+      _results = res;
+      _loading = false;
+    });
+  }
+
+  void _update(SearchFilters next) {
+    setState(() => _filters = next);
+    _load();
+  }
+
+  void _resetAll() {
+    setState(() {
+      _filters = const SearchFilters();
+      _sort = 'new';
+    });
+    _load();
+  }
+
+  Future<void> _openFilters() async {
+    final next = await showModalBottomSheet<SearchFilters>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _FiltersSheet(initial: _filters),
+    );
+    if (next != null) _update(next);
+  }
+
+  String _defaultSavedTitle(Category? category) {
+    final parts = <String>[
+      if (_query.isNotEmpty) _query,
+      if (category != null) category.name,
+      if (_filters.city.isNotEmpty) _filters.city,
+    ];
+    return parts.isEmpty ? 'Мой поиск' : parts.join(' · ');
+  }
+
+  Future<void> _saveSearch() async {
+    final state = context.read<AppState>();
+    if (!state.isLoggedIn) {
+      Navigator.of(context).pushNamed('/signin', arguments: {'next': '/search'});
+      return;
+    }
+    final minP = double.tryParse(_filters.minPrice.replaceAll(',', '.'));
+    final maxP = double.tryParse(_filters.maxPrice.replaceAll(',', '.'));
+    final category = _filters.categorySlug.isEmpty ? null : state.categoryBySlug(_filters.categorySlug);
+    final params = <String, dynamic>{
+      if (_query.isNotEmpty) 'q': _query,
+      if (category != null) 'categoryId': category.id,
+      if (_filters.city.isNotEmpty) 'city': _filters.city,
+      if (minP != null) 'priceMin': minP,
+      if (maxP != null) 'priceMax': maxP,
+    };
+    if (params.isEmpty) {
+      showOkiToast(context, 'Задайте хотя бы одно условие поиска', error: true);
+      return;
+    }
+    final draft = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _SaveSearchSheet(defaultTitle: _defaultSavedTitle(category)),
+    );
+    if (draft == null || !mounted) return;
+    try {
+      await state.api.createSavedSearch(
+        title: (draft['title'] ?? '').toString(),
+        params: params,
+        notify: draft['notify'] == true,
+      );
+      if (mounted) showOkiToast(context, 'Поиск сохранён — уведомления придут при новых объявлениях');
+    } on ApiException catch (e) {
+      if (mounted) showOkiToast(context, e.message, error: true);
+    } catch (e) {
+      if (mounted) showOkiToast(context, errorMessage(e), error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    final state = context.watch<AppState>();
+    final category = _filters.categorySlug.isEmpty ? null : state.categoryBySlug(_filters.categorySlug);
+    final title = category != null
+        ? category.name
+        : _titleOverride.isNotEmpty
+            ? _titleOverride
+            : _query.isNotEmpty
+                ? 'Результаты: «$_query»'
+                : 'Все объявления';
+
+    return AppShell(
+      activePath: category != null ? '/category/${category.slug}' : '/search',
+      child: RefreshIndicator(
+        onRefresh: _load,
+        color: c.primary,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 0, OkiMetrics.pagePadding, 28),
+          children: [
+            const SizedBox(height: 20),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        category != null ? 'Раздел каталога' : 'Объявления',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.primary),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        title,
+                        style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -1, height: 1.15, color: c.text),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _loading ? 'Загрузка…' : formatCount(_results.length, 'объявление', 'объявления', 'объявлений'),
+                        style: TextStyle(fontSize: 13, color: c.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: _resetAll,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 13),
+                    minimumSize: const Size(0, 42),
+                    backgroundColor: c.low,
+                    side: BorderSide(color: c.outline.withValues(alpha: 0.6)),
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                  label: const Text('Сбросить', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (_filters.hasAny || _filters.categorySlug.isNotEmpty) ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (_filters.categorySlug.isNotEmpty && category != null)
+                    _FilterChip(
+                      label: category.name,
+                      onRemove: () => _update(_filters.copyWith(categorySlug: '')),
+                    ),
+                  if (_filters.city.isNotEmpty)
+                    _FilterChip(label: _filters.city, onRemove: () => _update(_filters.copyWith(city: ''))),
+                  if (_filters.minPrice.isNotEmpty)
+                    _FilterChip(
+                      label: 'от ${formatPrice(double.tryParse(_filters.minPrice.replaceAll(',', '.')))}',
+                      onRemove: () => _update(_filters.copyWith(minPrice: '')),
+                    ),
+                  if (_filters.maxPrice.isNotEmpty)
+                    _FilterChip(
+                      label: 'до ${formatPrice(double.tryParse(_filters.maxPrice.replaceAll(',', '.')))}',
+                      onRemove: () => _update(_filters.copyWith(maxPrice: '')),
+                    ),
+                  if (_filters.condition.isNotEmpty)
+                    _FilterChip(
+                      label: _filters.condition == 'new' ? 'Новое' : 'Б/у',
+                      onRemove: () => _update(_filters.copyWith(condition: '')),
+                    ),
+                  if (_filters.onlyWithPhoto)
+                    _FilterChip(label: 'С фото', onRemove: () => _update(_filters.copyWith(onlyWithPhoto: false))),
+                  if (_filters.onlyCompany)
+                    _FilterChip(label: 'Только компании', onRemove: () => _update(_filters.copyWith(onlyCompany: false))),
+                  if (_filters.featuredOnly)
+                    _FilterChip(label: 'VIP', onRemove: () => _update(_filters.copyWith(featuredOnly: false))),
+                  if (_filters.hasAny)
+                    InkWell(
+                      onTap: () => _update(_filters.copyWith(
+                        city: '', minPrice: '', maxPrice: '', condition: '',
+                        onlyWithPhoto: false, onlyCompany: false, featuredOnly: false,
+                      )),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                        child: Text('Сбросить всё', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.primary)),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _openFilters,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 15),
+                    textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  icon: const Icon(Icons.tune_rounded, size: 17),
+                  label: const Text('Фильтры'),
+                ),
+                const SizedBox(width: 8),
+                _SortDropdown(
+                  value: _sort,
+                  onChanged: (v) {
+                    setState(() => _sort = v);
+                    _load();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _saveSearch,
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(38)),
+                    icon: const Icon(Icons.bookmark_add_outlined, size: 17),
+                    label: const Text('Сохранить поиск', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).pushNamed('/saved-searches'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(38)),
+                    icon: const Icon(Icons.notifications_none_rounded, size: 17),
+                    label: const Text('Мои подписки', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (_loading)
+              const ListingGridSkeleton(count: 6)
+            else if (_results.isEmpty)
+              OkiEmptyState(
+                title: 'Пока ничего не нашлось',
+                message: 'Попробуйте другой запрос или измените фильтры.',
+                actionLabel: 'Показать все объявления',
+                onAction: _resetAll,
+              )
+            else
+              _StaticListingWrap(listings: _results),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StaticListingWrap extends StatelessWidget {
+  const _StaticListingWrap({required this.listings});
+  final List<Listing> listings;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = (constraints.maxWidth - OkiMetrics.gridGap) / 2;
+        return Wrap(
+          spacing: OkiMetrics.gridGap,
+          runSpacing: OkiMetrics.gridGap,
+          children: [
+            for (final l in listings) SizedBox(width: w, child: ListingCard(listing: l)),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({required this.label, required this.onRemove});
+  final String label;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    return Container(
+      padding: const EdgeInsets.only(left: 11, right: 5),
+      height: 32,
+      decoration: BoxDecoration(
+        color: c.primaryContainer,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.onContainer)),
+          const SizedBox(width: 2),
+          InkWell(
+            onTap: onRemove,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Icon(Icons.close_rounded, size: 14, color: c.onContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SortDropdown extends StatelessWidget {
+  const _SortDropdown({required this.value, required this.onChanged});
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  static const _labels = {
+    'new': 'Сначала новые',
+    'popular': 'По популярности',
+    'cheap': 'Сначала дешевле',
+    'expensive': 'Сначала дороже',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    return PopupMenuButton<String>(
+      initialValue: value,
+      onSelected: onChanged,
+      color: c.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: c.outline)),
+      itemBuilder: (context) => [
+        for (final e in _labels.entries)
+          PopupMenuItem<String>(
+            value: e.key,
+            height: 40,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    e.value,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: e.key == value ? c.primary : c.text,
+                      fontWeight: e.key == value ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ),
+                if (e.key == value) Icon(Icons.check_rounded, size: 16, color: c.primary),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.only(left: 11, right: 6),
+        decoration: BoxDecoration(
+          color: c.low,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: c.outline),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_labels[value] ?? _labels['new']!, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: c.text)),
+            const SizedBox(width: 2),
+            Icon(Icons.expand_more_rounded, size: 17, color: c.muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Шторка фильтров (`.ok-modal` / `FiltersDialog.tsx`).
+class _FiltersSheet extends StatefulWidget {
+  const _FiltersSheet({required this.initial});
+  final SearchFilters initial;
+
+  @override
+  State<_FiltersSheet> createState() => _FiltersSheetState();
+}
+
+class _FiltersSheetState extends State<_FiltersSheet> {
+  late SearchFilters _draft = widget.initial;
+  late final TextEditingController _minCtrl = TextEditingController(text: widget.initial.minPrice);
+  late final TextEditingController _maxCtrl = TextEditingController(text: widget.initial.maxPrice);
+  late final TextEditingController _cityCtrl = TextEditingController(text: widget.initial.city);
+
+  @override
+  void dispose() {
+    _minCtrl.dispose();
+    _maxCtrl.dispose();
+    _cityCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    final state = context.watch<AppState>();
+    final roots = state.rootCategories;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.88),
+        decoration: BoxDecoration(color: c.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(width: 36, height: 4, decoration: BoxDecoration(color: c.outline, borderRadius: BorderRadius.circular(4))),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 14, 8),
+                child: Row(
+                  children: [
+                    Text('Фильтры', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: c.text)),
+                    const Spacer(),
+                    OkiCircleIconButton(
+                      icon: Icons.close_rounded,
+                      filled: false,
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      OkiLabeledField(
+                        label: 'Категория',
+                        child: DropdownButtonFormField<String>(
+                          initialValue: _draft.categorySlug,
+                          isExpanded: true,
+                          decoration: const InputDecoration(prefixIcon: Icon(Icons.category_outlined, size: 19)),
+                          dropdownColor: c.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          style: TextStyle(fontSize: 14, color: c.text),
+                          items: [
+                            const DropdownMenuItem(value: '', child: Text('Все категории')),
+                            for (final root in roots) ...[
+                              DropdownMenuItem(value: root.slug, child: Text(root.name)),
+                              for (final kid in state.childrenOf(root))
+                                DropdownMenuItem(value: kid.slug, child: Text('   ${kid.name}')),
+                            ],
+                          ],
+                          onChanged: (v) => setState(() => _draft = _draft.copyWith(categorySlug: v ?? '')),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      OkiLabeledField(
+                        label: 'Город',
+                        child: TextField(
+                          controller: _cityCtrl,
+                          onChanged: (v) {
+                            setState(() => _draft = _draft.copyWith(city: v.trim()));
+                          },
+                          decoration: const InputDecoration(
+                            hintText: 'Начните вводить город',
+                            prefixIcon: Icon(Icons.location_on_outlined, size: 19),
+                          ),
+                        ),
+                      ),
+                      if (state.cities.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Builder(
+                          builder: (_) {
+                            final typed = _cityCtrl.text.trim().toLowerCase();
+                            final matches = typed.isEmpty
+                                ? state.cities.take(12).toList()
+                                : state.cities.where((x) => x.toLowerCase().contains(typed)).take(30).toList();
+                            if (matches.isEmpty) {
+                              return Text(
+                                'Города «${_cityCtrl.text.trim()}» нет в базе — выберите из списка.',
+                                style: TextStyle(fontSize: 12, color: c.muted),
+                              );
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final city in matches)
+                                      OkiChip(
+                                        label: city,
+                                        selected: _draft.city == city,
+                                        onTap: () {
+                                          final next = _draft.city == city ? '' : city;
+                                          _cityCtrl.text = next;
+                                          setState(() => _draft = _draft.copyWith(city: next));
+                                        },
+                                      ),
+                                  ],
+                                ),
+                                if (typed.isEmpty && state.cities.length > matches.length) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Показаны первые ${matches.length} — введите название, чтобы найти свой город',
+                                    style: TextStyle(fontSize: 11.5, color: c.muted),
+                                  ),
+                                ],
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      OkiLabeledField(
+                        label: 'Цена, ₽',
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _minCtrl,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                onChanged: (v) => _draft = _draft.copyWith(minPrice: v.trim()),
+                                decoration: const InputDecoration(hintText: 'от'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _maxCtrl,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                onChanged: (v) => _draft = _draft.copyWith(maxPrice: v.trim()),
+                                decoration: const InputDecoration(hintText: 'до'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      OkiLabeledField(
+                        label: 'Состояние',
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OkiChip(
+                              label: 'Любое',
+                              selected: _draft.condition.isEmpty,
+                              onTap: () => setState(() => _draft = _draft.copyWith(condition: '')),
+                            ),
+                            OkiChip(
+                              label: 'Новое',
+                              selected: _draft.condition == 'new',
+                              onTap: () => setState(() => _draft = _draft.copyWith(condition: 'new')),
+                            ),
+                            OkiChip(
+                              label: 'Б/у',
+                              selected: _draft.condition == 'used',
+                              onTap: () => setState(() => _draft = _draft.copyWith(condition: 'used')),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _switchTile(
+                        c,
+                        title: 'Только с фото',
+                        subtitle: 'Скрыть объявления без изображений',
+                        value: _draft.onlyWithPhoto,
+                        onChanged: (v) => setState(() => _draft = _draft.copyWith(onlyWithPhoto: v)),
+                      ),
+                      _switchTile(
+                        c,
+                        title: 'Только компании',
+                        subtitle: 'Предложения магазинов и организаций',
+                        value: _draft.onlyCompany,
+                        onChanged: (v) => setState(() => _draft = _draft.copyWith(onlyCompany: v)),
+                      ),
+                      _switchTile(
+                        c,
+                        title: 'VIP-объявления',
+                        subtitle: 'Только продвинутые публикации',
+                        value: _draft.featuredOnly,
+                        onChanged: (v) => setState(() => _draft = _draft.copyWith(featuredOnly: v)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  border: Border(top: BorderSide(color: c.outline.withValues(alpha: 0.5))),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          _minCtrl.clear();
+                          _maxCtrl.clear();
+                          _cityCtrl.clear();
+                          setState(() => _draft = SearchFilters(categorySlug: _draft.categorySlug));
+                        },
+                        child: const Text('Сбросить'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton(
+                        onPressed: () {
+                          final raw = _cityCtrl.text.trim();
+                          // В поиске допустимы только города из базы (/geography).
+                          String? city = raw;
+                          if (raw.isNotEmpty && state.cities.isNotEmpty) {
+                            final found = state.cities.where((x) => x.toLowerCase() == raw.toLowerCase());
+                            if (found.isEmpty) {
+                              showOkiToast(context, 'Такого города нет в списке — выберите город из базы', error: true);
+                              return;
+                            }
+                            city = found.first;
+                            _cityCtrl.text = city;
+                          }
+                          setState(() => _draft = _draft.copyWith(city: city));
+                          Navigator.of(context).pop(_draft.copyWith(city: city));
+                        },
+                        child: const Text('Применить'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _switchTile(OkiColors c, {required String title, required String subtitle, required bool value, required ValueChanged<bool> onChanged}) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.text)),
+                const SizedBox(height: 2),
+                Text(subtitle, style: TextStyle(fontSize: 11.5, color: c.muted)),
+              ],
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+}
+
+/// Совместимость с прежним названием вызова шторки региона.
+Future<void> openRegionPicker(BuildContext context) => showRegionSheet(context);
+
+class _SaveSearchSheet extends StatefulWidget {
+  const _SaveSearchSheet({required this.defaultTitle});
+
+  final String defaultTitle;
+
+  @override
+  State<_SaveSearchSheet> createState() => _SaveSearchSheetState();
+}
+
+class _SaveSearchSheetState extends State<_SaveSearchSheet> {
+  late final TextEditingController _title = TextEditingController(text: widget.defaultTitle);
+  bool _notify = true;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final title = _title.text.trim();
+    if (title.isEmpty) return;
+    Navigator.of(context).pop({'title': title, 'notify': _notify});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(18, 10, 18, MediaQuery.viewInsetsOf(context).bottom + 18),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(20)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Сохранить поиск', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.text)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _title,
+              maxLength: 120,
+              decoration: const InputDecoration(labelText: 'Название', hintText: 'Например: Toyota в Москве'),
+              onSubmitted: (_) => _submit(),
+            ),
+            Row(
+              children: [
+                Expanded(child: Text('Присылать уведомления', style: TextStyle(fontSize: 13.5, color: c.text))),
+                Switch.adaptive(
+                  value: _notify,
+                  onChanged: (v) => setState(() => _notify = v),
+                  activeTrackColor: c.primary,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            FilledButton(onPressed: _submit, child: const Text('Сохранить')),
+          ],
+        ),
+      ),
+    );
+  }
+}

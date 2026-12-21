@@ -1,0 +1,1265 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/formatters.dart';
+import '../core/rustore_review.dart';
+import '../data/api_client.dart';
+import '../data/models.dart';
+import '../theme/tokens.dart';
+
+/// Результат покупки платной услуги (`ok=false` — показываем как ошибку).
+class BuyServiceResult {
+  const BuyServiceResult(this.ok, this.message);
+  final bool ok;
+  final String message;
+}
+
+/// Глобальное состояние приложения: тема, регион, каталог, объявления,
+/// авторизация, избранное, чаты, уведомления. Работает с реальным API OkiOk
+/// (`https://okiok.ru/api`), без демо-данных и заглушек.
+class AppState extends ChangeNotifier {
+  AppState({ApiClient? api}) : api = api ?? ApiClient();
+
+  final ApiClient api;
+  SharedPreferences? _prefs;
+
+  bool _initialized = false;
+  bool get initialized => _initialized;
+  final Completer<void> _initCompleter = Completer<void>();
+  Future<void>? _restoreFuture;
+
+  /// Завершается после загрузки локальных настроек (тема, токен).
+  Future<void> get initializedFuture => _initCompleter.future;
+
+  /// Завершается после восстановления профиля по сохранённому токену.
+  Future<void> get sessionRestored => _restoreFuture ?? Future<void>.value();
+
+  bool loadingHome = true;
+  String? homeError;
+
+  // ── Настройки интерфейса ──
+  ThemeVariant _theme = ThemeVariant.light;
+  ThemeVariant get theme => _theme;
+  String _city = '';
+  String get city => _city;
+  List<String> cities = const [];
+
+  SiteSettings settings = const SiteSettings();
+  List<Category> categories = const [];
+  List<Category> get rootCategories => categories.where((c) => c.parentId == null).toList();
+
+  List<Listing> listings = const [];
+  List<Listing> featured = const [];
+  List<Company> companies = const [];
+
+  /// ID, которые пришли в прошлой успешной загрузке главной. Нужны, чтобы
+  /// при обновлении отличить удалённое объявление от записи, загруженной
+  /// из другого раздела (магазин, поиск).
+  Set<String> _lastHomeFeedIds = <String>{};
+
+  // ── Авторизация ──
+  String? token;
+  User? user;
+  bool get isLoggedIn => user != null;
+
+  /// Есть токен авторизации (запросы к защищённым методам API).
+  bool get isAuthed => token != null && token!.isNotEmpty;
+  String? pendingEmail;
+  String? _pendingPassword;
+
+  /// Push-токен устройства, зарегистрированный на сервере. Нужен, чтобы
+  /// отвязать его при выходе, пока сессия ещё действительна.
+  String? pushToken;
+
+  // ── Избранное ──
+  Set<String> favorites = <String>{};
+  bool isFavorite(String id) => favorites.contains(id);
+  List<Listing> get favoriteListings => listings.where((l) => favorites.contains(l.id)).toList();
+
+  // ── Сообщения ──
+  List<Conversation> conversations = const [];
+  bool conversationsLoaded = false;
+  final Map<String, List<ChatMessage>> _messages = {};
+  int get unreadMessagesCount => conversations.fold(0, (sum, c) => sum + c.unreadCount);
+
+  // ── Уведомления ──
+  List<AppNotification> notifications = const [];
+  bool notificationsLoaded = false;
+  int get unreadNotificationsCount => notifications.where((n) => !n.isRead).length;
+
+  // ── Кошелёк ──
+  /// Применение промокода (`POST /promos/apply`).
+  Future<String> applyPromo(String code) async {
+    final c = code.trim();
+    if (c.isEmpty) return 'Введите промокод';
+    if (!isAuthed) return 'Войдите, чтобы применить промокод';
+    try {
+      final r = await api.applyPromo(c);
+      final message = nonEmpty(r['message']) ?? 'Промокод применён';
+      try {
+        final w = await api.fetchWallet();
+        final balance = w['balance'] ?? w['wallet_balance'];
+        walletBalance = asDouble(balance, walletBalance);
+        walletLoaded = true;
+        notifyListeners();
+      } catch (_) {}
+      return message;
+    } on ApiException catch (e) {
+      return e.message;
+    } catch (e) {
+      return 'Промокод не применён: $e';
+    }
+  }
+
+  /// Покупка платной услуги: физлицу — `POST /services/buy` (с `listing_id`),
+  /// компании/пакет — `POST /services/buy-company` (с `company_id` и, для
+  /// SEO-услуг и пакетов с SEO, `seo_slug`).
+  Future<BuyServiceResult> buyService({
+    required String name,
+    required double price,
+    String? listingId,
+    String? serviceId,
+    String? companyId,
+    String? seoSlug,
+    bool isPackage = false,
+  }) async {
+    if (!isAuthed) return const BuyServiceResult(false, 'Войдите, чтобы купить услугу');
+    if (serviceId == null || serviceId.isEmpty) {
+      return const BuyServiceResult(false, 'Услуга недоступна — обновите список услуг');
+    }
+    try {
+      final forCompany = companyId != null && companyId.isNotEmpty;
+      final r = forCompany
+          ? await api.buyCompanyService(serviceId, companyId, listingId: listingId, seoSlug: seoSlug)
+          : await api.buyService(serviceId, listingId: listingId);
+      final balance = r['balance'];
+      if (balance != null) walletBalance = asDouble(balance, walletBalance);
+      walletLoaded = true;
+      if (listingId != null && listingId.isNotEmpty) {
+        // Сервер применяет услугу к объявлению (цвет, VIP, срочное, поднятие).
+        // Сразу применяем присланные флаги, чтобы карточка не ждала перезапуска.
+        final applied = _applyListingUpdate(listingId, r['listing']);
+        if (!applied) await _refreshListingFromServer(listingId);
+      }
+      notifyListeners();
+      return BuyServiceResult(
+        true,
+        isPackage
+            ? 'Пакет «$name» активирован! Списано ${formatPrice(price)}'
+            : 'Услуга «$name» активирована! Списано ${formatPrice(price)}',
+      );
+    } on ApiException catch (e) {
+      final msg = e.message.trim();
+      final noFunds = e.statusCode == 402 || msg.toLowerCase().contains('недостаточно средств');
+      if (noFunds) {
+        return BuyServiceResult(
+          false,
+          msg.toLowerCase().contains('недостаточно средств')
+              ? '$msg. Пополните баланс в кошельке.'
+              : 'Недостаточно средств на балансе — пополните кошелёк.',
+        );
+      }
+      return BuyServiceResult(false, msg.isEmpty ? 'Не удалось купить услугу' : msg);
+    } catch (e) {
+      return BuyServiceResult(false, 'Не удалось купить услугу: $e');
+    }
+  }
+
+  /// Применяет обновлённые флаги объявления из ответа покупки услуги
+  /// (`listing` в `POST /services/buy|buy-company`). Возвращает false, если
+  /// сервер не прислал данных и нужно перечитать объявление целиком.
+  bool _applyListingUpdate(String id, dynamic raw) {
+    if (raw is! Map) return false;
+    final row = ApiClient.asMap(raw);
+    if (row.isEmpty) return false;
+    final idx = listings.indexWhere((l) => l.id == id);
+    if (idx < 0) return false;
+    final updated = listings[idx].copyWith(
+      status: nonEmpty(row['status']),
+      isFeatured: row.containsKey('is_featured') ? asBool(row['is_featured']) : null,
+      isHighlighted: row.containsKey('is_highlighted') ? asBool(row['is_highlighted']) : null,
+      isUrgent: row.containsKey('is_urgent') ? asBool(row['is_urgent']) : null,
+    );
+    listings = List<Listing>.of(listings)..[idx] = updated;
+    _syncFeatured(updated);
+    return true;
+  }
+
+  /// Перечитывает объявление с сервера (страховка, если ответ покупки не
+  /// содержит обновлённых флагов).
+  Future<bool> _refreshListingFromServer(String id) async {
+    try {
+      final row = await api.fetchListingById(id);
+      if (row == null) return false;
+      final fresh = Listing.fromJson(row);
+      final idx = listings.indexWhere((l) => l.id == id);
+      if (idx >= 0) {
+        listings = List<Listing>.of(listings)..[idx] = fresh;
+      } else {
+        listings = [fresh, ...listings];
+      }
+      _syncFeatured(fresh);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Держит VIP-ленту в согласии с обновлённым объявлением.
+  void _syncFeatured(Listing listing) {
+    final has = featured.any((l) => l.id == listing.id);
+    if (listing.isFeatured && !has) {
+      featured = [listing, ...featured];
+    } else if (!listing.isFeatured && has) {
+      featured = featured.where((l) => l.id != listing.id).toList();
+    } else if (has) {
+      featured = featured.map((l) => l.id == listing.id ? listing : l).toList();
+    }
+  }
+
+  // ── Кошелёк ──
+  List<WalletTransaction> transactions = const [];
+  double walletBalance = 0;
+  bool walletLoaded = false;
+
+  // ─────────────────────────────── Инициализация ───────────────────────────────
+
+  Future<void> init() async {
+    _prefs = await SharedPreferences.getInstance();
+    _theme = ThemeVariantX.fromId(_prefs!.getString('board_theme'));
+    _city = _prefs!.getString('board_city') ?? '';
+    token = _prefs!.getString('board_token');
+    api.token = token;
+    favorites = (_prefs!.getStringList('okiok_favorites') ?? const []).toSet();
+    _initialized = true;
+    if (!_initCompleter.isCompleted) _initCompleter.complete();
+    notifyListeners();
+    if (token != null) {
+      _restoreFuture = _restoreSession();
+      unawaited(_restoreFuture);
+    }
+    await loadHomeData();
+  }
+
+  Future<void> _restoreSession() async {
+    try {
+      final me = await api.me();
+      if (me.isNotEmpty && me['id'] != null) {
+        user = User.fromJson(me);
+        notifyListeners();
+        await _syncUserContent();
+      }
+    } on ApiException catch (e) {
+      // 401/403 — токен отозван, истёк или аккаунт заблокирован. Держать его
+      // дальше бессмысленно: приложение оставалось «авторизованным» без
+      // профиля и показывало вечный спиннер в админке.
+      if (e.statusCode == 401 || e.statusCode == 403) {
+        token = null;
+        user = null;
+        api.token = null;
+        await _prefs?.remove('board_token');
+        notifyListeners();
+      }
+    } catch (_) {
+      // Сеть недоступна — остаёмся в гостевом режиме, токен не трогаем.
+    }
+  }
+
+  Future<void> loadHomeData() async {
+    loadingHome = true;
+    homeError = null;
+    notifyListeners();
+    try {
+      final results = await Future.wait<dynamic>([
+        api.fetchSettings(),
+        api.fetchCategories(),
+        api.fetchListings(limit: 40),
+        api.fetchFeatured(limit: 10),
+        api.fetchCompanies(limit: 12),
+      ]).timeout(const Duration(seconds: 14));
+
+      final remoteSettings = SiteSettings.fromJson(ApiClient.asMap(results[0]));
+      final remoteCategories = ApiClient.asList(results[1]).map(Category.fromJson).toList();
+      final remoteListings = ApiClient.asList(results[2]).map(Listing.fromJson).toList();
+      final remoteFeatured = ApiClient.asList(results[3]).map(Listing.fromJson).toList();
+      final remoteCompanies = ApiClient.asList(results[4]).map(Company.fromJson).where((c) => c.name.isNotEmpty).toList();
+
+      settings = remoteSettings;
+      categories = _flattenRemoteCategories(remoteCategories);
+      // Объединяем с уже загруженными объявлениями (например, своими из
+      // восстановленной сессии), чтобы не потерять их при гонке запросов.
+      // Но не воскрешаем удалённое: если объявление было в прошлой ленте и
+      // исчезло с сервера, оно выбрасывается из памяти (кроме своих и
+      // избранного). Записи, которых в ленте никогда не было (магазин,
+      // поиск), сохраняются.
+      final remoteIds = {for (final l in remoteListings) l.id, for (final l in remoteFeatured) l.id};
+      final previousHome = _lastHomeFeedIds;
+      listings = <String, Listing>{
+        for (final l in remoteListings) l.id: l,
+        for (final l in listings)
+          if (!remoteIds.contains(l.id) &&
+              (!previousHome.contains(l.id) || l.userId == user?.id || favorites.contains(l.id)))
+            l.id: l,
+      }.values.toList();
+      _lastHomeFeedIds = remoteIds;
+      featured = remoteFeatured.isNotEmpty ? remoteFeatured : remoteListings.where((l) => l.isFeatured).toList();
+      companies = remoteCompanies;
+      unawaited(loadGeography());
+    } catch (e) {
+      homeError = e is ApiException ? e.message : 'Не удалось загрузить данные. Проверьте подключение к интернету.';
+    } finally {
+      loadingHome = false;
+      notifyListeners();
+    }
+  }
+
+  /// Регионы и города (`GET /geography`) для выбора города.
+  Future<void> loadGeography() async {
+    try {
+      final regions = await api.fetchGeography();
+      final all = <String>{};
+      for (final r in regions) {
+        final cities = r['cities'];
+        if (cities is List) {
+          for (final c in cities) {
+            if (c is Map) {
+              final name = nonEmpty(c['name']);
+              if (name != null) all.add(name);
+            } else {
+              final name = nonEmpty(c);
+              if (name != null) all.add(name);
+            }
+          }
+        }
+      }
+      if (all.isNotEmpty) {
+        cities = all.toList()..sort();
+        // Город, которого нет в базе (например, старый дефолт «Москва»),
+        // не должен оставаться выбранным — иначе он всплывает в поиске.
+        if (_city.isNotEmpty && !all.contains(_city)) {
+          _city = '';
+          _prefs?.remove('board_city');
+        }
+        notifyListeners();
+      }
+    } catch (_) {
+      // Города подтянутся при следующей загрузке.
+    }
+  }
+
+  /// API может вернуть плоский список категорий с parent_id — собираем дерево.
+  /// Рекурсивно: дерево на сервере многоуровневое (сотни категорий), и
+  /// раньше привязывался только один уровень вложенности.
+  List<Category> _flattenRemoteCategories(List<Category> flat) {
+    if (flat.isEmpty) return const [];
+    final byParent = <String, List<Category>>{};
+    for (final c in flat) {
+      final key = (c.parentId ?? '').trim();
+      byParent.putIfAbsent(key, () => []).add(c);
+    }
+    Category build(Category c) => Category(
+          id: c.id,
+          name: c.name,
+          slug: c.slug,
+          icon: c.icon,
+          parentId: c.parentId,
+          listingsCount: c.listingsCount,
+          children: (byParent[c.id] ?? const []).map(build).toList(),
+        );
+    final roots = byParent[''] ?? const <Category>[];
+    return roots.isEmpty ? flat : roots.map(build).toList();
+  }
+
+  /// Обход дерева категорий на любую глубину.
+  Iterable<Category> _walkCategories(Iterable<Category> nodes) sync* {
+    for (final c in nodes) {
+      yield c;
+      if (c.children.isNotEmpty) yield* _walkCategories(c.children);
+    }
+  }
+
+  // ─────────────────────────────── Настройки ───────────────────────────────
+
+  void setTheme(ThemeVariant variant) {
+    if (_theme == variant) return;
+    _theme = variant;
+    _prefs?.setString('board_theme', variant.id);
+    notifyListeners();
+  }
+
+  void setCity(String value) {
+    if (value.trim().isEmpty || _city == value) return;
+    _city = value.trim();
+    _prefs?.setString('board_city', _city);
+    notifyListeners();
+  }
+
+  // ─────────────────────────────── Каталог и поиск ───────────────────────────────
+
+  List<Category> childrenOf(Category parent) {
+    if (parent.children.isNotEmpty) return parent.children;
+    final found = categories.where((c) => c.id == parent.id).toList();
+    return found.isEmpty ? const [] : found.first.children;
+  }
+
+  Category? categoryBySlug(String? slug) {
+    if (slug == null || slug.isEmpty) return null;
+    for (final c in _walkCategories(categories)) {
+      if (c.slug == slug) return c;
+    }
+    return null;
+  }
+
+  /// Поиск категории по id на любой глубине дерева.
+  Category? categoryById(String? id) {
+    if (id == null || id.isEmpty) return null;
+    for (final c in _walkCategories(categories)) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  List<Listing> filterListings({
+    String? query,
+    String? categorySlug,
+    String? city,
+    String sort = 'new',
+    double? minPrice,
+    double? maxPrice,
+    bool onlyWithPhoto = false,
+    bool onlyCompany = false,
+    bool featuredOnly = false,
+    List<Listing>? source,
+  }) {
+    final q = (query ?? '').trim().toLowerCase();
+    final cat = categoryBySlug(categorySlug);
+    Iterable<Listing> items = source ?? listings;
+
+    if (cat != null) {
+      final slugs = <String>{cat.slug};
+      for (final ch in childrenOf(cat)) {
+        slugs.add(ch.slug);
+      }
+      final ids = <String>{cat.id};
+      for (final ch in childrenOf(cat)) {
+        ids.add(ch.id);
+      }
+      items = items.where((l) =>
+          ids.contains(l.categoryId) || slugs.contains(l.categorySlug) || l.categorySlug == cat.slug);
+    }
+    if (city != null && city.trim().isNotEmpty && city != 'Все города') {
+      items = items.where((l) => l.city.toLowerCase() == city.trim().toLowerCase());
+    }
+    if (q.isNotEmpty) {
+      final words = q.split(RegExp(r'\s+'));
+      items = items.where((l) {
+        final hay = '${l.title} ${l.description} ${l.categoryName ?? ''} ${l.city} ${l.companyName ?? ''}'.toLowerCase();
+        return words.every(hay.contains);
+      });
+    }
+    if (minPrice != null) items = items.where((l) => l.price >= minPrice);
+    if (maxPrice != null) items = items.where((l) => l.price <= maxPrice);
+    if (onlyWithPhoto) items = items.where((l) => l.images.isNotEmpty);
+    if (onlyCompany) items = items.where((l) => l.companyId != null);
+    if (featuredOnly) items = items.where((l) => l.isFeatured);
+
+    final out = items.toList();
+    switch (sort) {
+      case 'cheap':
+        out.sort((a, b) => (a.price <= 0 ? double.infinity : a.price).compareTo(b.price <= 0 ? double.infinity : b.price));
+        break;
+      case 'expensive':
+        out.sort((a, b) => b.price.compareTo(a.price));
+        break;
+      case 'popular':
+        out.sort((a, b) => b.viewsCount.compareTo(a.viewsCount));
+        break;
+      case 'new':
+      default:
+        out.sort((a, b) => (b.createdAt ?? '').compareTo(a.createdAt ?? ''));
+    }
+    return out;
+  }
+
+  Future<List<Listing>> searchListings({
+    String? query,
+    String? categorySlug,
+    String? city,
+    String sort = 'new',
+    double? minPrice,
+    double? maxPrice,
+    bool onlyWithPhoto = false,
+    bool onlyCompany = false,
+    bool featuredOnly = false,
+  }) async {
+    try {
+      final rows = await api.fetchListings(query: query, categorySlug: categorySlug, city: city, sort: sort, featured: featuredOnly);
+      var result = rows.map(Listing.fromJson).toList();
+      if (minPrice != null) result = result.where((l) => l.price >= minPrice).toList();
+      if (maxPrice != null) result = result.where((l) => l.price <= maxPrice).toList();
+      if (onlyWithPhoto) result = result.where((l) => l.images.isNotEmpty).toList();
+      if (onlyCompany) result = result.where((l) => l.companyId != null).toList();
+      return result;
+    } catch (_) {
+      // Сеть недоступна — фильтруем уже загруженные объявления.
+      return filterListings(
+        query: query, categorySlug: categorySlug, city: city, sort: sort,
+        minPrice: minPrice, maxPrice: maxPrice, onlyWithPhoto: onlyWithPhoto,
+        onlyCompany: onlyCompany, featuredOnly: featuredOnly,
+      );
+    }
+  }
+
+  Future<Listing?> fetchListing(String slug) async {
+    Listing? local;
+    for (final l in listings) {
+      if (l.slug == slug) {
+        local = l;
+        break;
+      }
+    }
+    try {
+      final row = await api.fetchListingBySlug(slug);
+      if (row != null) return Listing.fromJson(row);
+    } on ApiException catch (e) {
+      // 404/410 от API — объявление удалено, заблокировано или скрыто.
+      // Показывать его из локального кэша нельзя: именно из-за этого
+      // удалённое объявление продолжало открываться в приложении.
+      if (e.statusCode == 404 || e.statusCode == 410) {
+        await forgetListing(local?.id, slug: slug);
+        return null;
+      }
+    } catch (_) {
+      // Сеть/5xx — отдаём локальную копию, чтобы страница не мигала ошибкой.
+    }
+    return local;
+  }
+
+  /// Убирает объявление из локальных списков (когда сервер сообщил, что его
+  /// больше нет). Избранное чистится и сохраняется, чтобы удалённое
+  /// объявление не висело в «Избранном» после перезапуска.
+  Future<void> forgetListing(String? id, {String? slug}) async {
+    bool matches(Listing l) =>
+        (id != null && id.isNotEmpty && l.id == id) ||
+        (slug != null && slug.isNotEmpty && l.slug == slug);
+    final gone = <String>{
+      for (final l in listings)
+        if (matches(l)) l.id,
+      for (final l in featured)
+        if (matches(l)) l.id,
+    };
+    if (gone.isEmpty && id == null) return;
+    if (gone.isNotEmpty) {
+      listings = listings.where((l) => !gone.contains(l.id)).toList();
+      featured = featured.where((l) => !gone.contains(l.id)).toList();
+    }
+    final removeFavorites = <String>{...gone, if (id != null && id.isNotEmpty) id};
+    if (favorites.any(removeFavorites.contains)) {
+      favorites = {...favorites}..removeAll(removeFavorites);
+      await _prefs?.setStringList('okiok_favorites', favorites.toList());
+    }
+    notifyListeners();
+  }
+
+  List<Listing> similarListings(Listing listing) {
+    final same = listings.where((l) => l.id != listing.id && l.categorySlug != null && l.categorySlug == listing.categorySlug).toList();
+    if (same.length >= 4) return same.take(4).toList();
+    final others = listings.where((l) => l.id != listing.id && l.categorySlug != listing.categorySlug).toList();
+    return [...same, ...others].take(4).toList();
+  }
+
+  List<Listing> listingsOfCompany(String companyIdOrSlug) {
+    return listings.where((l) => l.companyId == companyIdOrSlug || l.companySlug == companyIdOrSlug).toList();
+  }
+
+  Company? companyBySlug(String slug) {
+    for (final c in companies) {
+      if (c.slug == slug || c.id == slug) return c;
+    }
+    return null;
+  }
+
+  // ── Магазины: подписки и сохранение витрины ──
+  final Set<String> subscribedCompanies = <String>{};
+  bool isSubscribedTo(String companyId) => subscribedCompanies.contains(companyId);
+
+  Future<int> toggleCompanySubscription(Company company) async {
+    if (!isAuthed) throw ApiException('Войдите, чтобы подписаться на магазин');
+    final subscribed = subscribedCompanies.contains(company.id);
+    if (subscribed) {
+      await api.unsubscribeCompany(company.id);
+      subscribedCompanies.remove(company.id);
+    } else {
+      await api.subscribeCompany(company.id);
+      subscribedCompanies.add(company.id);
+    }
+    final idx = companies.indexWhere((c) => c.id == company.id);
+    var count = company.subscriberCount + (subscribedCompanies.contains(company.id) ? 1 : -1);
+    if (count < 0) count = 0;
+    if (idx >= 0) {
+      companies = List<Company>.of(companies)..[idx] = companies[idx].copyWith(subscriberCount: count);
+    }
+    notifyListeners();
+    return count;
+  }
+
+  /// Создание/редактирование магазина (витрины) через API
+  /// (`POST /companies` / `PATCH /companies/:id`).
+  Future<Company> saveCompany({
+    String? id,
+    required String name,
+    required String category,
+    required String description,
+    String phone = '',
+    String email = '',
+    String website = '',
+    String address = '',
+    String city = '',
+    String? logo,
+    String? coverImage,
+    Map<String, String> workingHours = const {},
+  }) async {
+    if (!isAuthed) throw ApiException('Войдите, чтобы управлять магазином');
+    final trimmed = name.trim();
+    final payload = <String, dynamic>{
+      'name': trimmed,
+      'slug': _slugify(trimmed.isEmpty ? 'shop' : trimmed),
+      'description': description.trim(),
+      if (category.trim().isNotEmpty) 'category': category.trim(),
+      'phone': phone.trim(),
+      'email': email.trim(),
+      'website': website.trim(),
+      'address': address.trim(),
+      'city': city.trim(),
+      if (logo != null && logo.trim().isNotEmpty) 'logo': logo.trim(),
+      if (coverImage != null && coverImage.trim().isNotEmpty) 'cover_image': coverImage.trim(),
+      if (workingHours.isNotEmpty) 'working_hours': workingHours,
+    };
+    final row = id == null ? await api.createCompany(payload) : await api.updateCompany(id, payload);
+    if (row['id'] == null) throw ApiException('Сервер не вернул данные магазина.');
+    final saved = Company.fromJson(row);
+    final idx = companies.indexWhere((c) => c.id == saved.id);
+    if (idx >= 0) {
+      companies = List<Company>.of(companies)..[idx] = saved;
+    } else {
+      companies = [saved, ...companies];
+    }
+    notifyListeners();
+    return saved;
+  }
+
+  // ─────────────────────────────── Избранное ───────────────────────────────
+
+  Future<void> toggleFavorite(String id) async {
+    final was = favorites.contains(id);
+    final next = Set<String>.of(favorites);
+    if (was) {
+      next.remove(id);
+    } else {
+      next.add(id);
+    }
+    favorites = next;
+    notifyListeners();
+    await _prefs?.setStringList('okiok_favorites', favorites.toList());
+    if (!was) unawaited(RuStoreReview.recordAction());
+    if (isAuthed) {
+      try {
+        if (was) {
+          await api.removeFavorite(id);
+        } else {
+          await api.addFavorite(id);
+        }
+      } catch (_) {
+        // Оптимистичное локальное состояние сохраняем; синхронизируемся позже.
+      }
+    }
+  }
+
+  // ─────────────────────────────── Авторизация ───────────────────────────────
+
+  Future<void> signIn(String email, String password) async {
+    final res = await api.login(email, password);
+    final t = nonEmpty(res['token'] ?? res['access_token']);
+    if (t == null) throw ApiException('Сервер не вернул токен авторизации.');
+    final u = res['user'] is Map ? User.fromJson(ApiClient.asMap(res['user'])) : User(id: '', name: email, email: email);
+    await _applyAuth(t, u);
+  }
+
+  /// Возвращает `true`, если требуется подтверждение e-mail кодом.
+  Future<bool> signUp({
+    required String name,
+    required String email,
+    required String password,
+    String? phone,
+    String? accountType,
+    Map<String, dynamic>? company,
+  }) async {
+    final res = await api.register(name: name, email: email, password: password, phone: phone, accountType: accountType, company: company);
+    final t = nonEmpty(res['token'] ?? res['access_token']);
+    if (t != null) {
+      final u = res['user'] is Map ? User.fromJson(ApiClient.asMap(res['user'])) : User(id: '', name: name, email: email, phone: phone);
+      await _applyAuth(t, u);
+      return false;
+    }
+    pendingEmail = email.trim();
+    _pendingPassword = password;
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> verifyEmail(String email, String code) async {
+    final res = await api.verifyEmail(email, code);
+    final t = nonEmpty(res['token'] ?? res['access_token']);
+    if (t != null) {
+      final u = res['user'] is Map ? User.fromJson(ApiClient.asMap(res['user'])) : User(id: '', name: email, email: email);
+      await _applyAuth(t, u);
+      return;
+    }
+    final pwd = _pendingPassword;
+    if (pwd != null) {
+      await signIn(email, pwd);
+      return;
+    }
+    throw ApiException('E-mail подтверждён. Теперь войдите в аккаунт.');
+  }
+
+  Future<void> resendCode(String email) => api.resendCode(email);
+
+  Future<void> forgotPassword(String email) => api.forgotPassword(email);
+
+  Future<void> _applyAuth(String t, User u) async {
+    token = t;
+    api.token = t;
+    user = u;
+    pendingEmail = null;
+    _pendingPassword = null;
+    await _prefs?.setString('board_token', t);
+    await _syncUserContent();
+    notifyListeners();
+  }
+
+  Future<void> signOut() async {
+    // Отвязываем push-токен ДО сброса сессии: иначе запрос уходит без
+    // Authorization и устройство продолжает получать уведомления старого
+    // аккаунта (актуально для общего устройства).
+    final pt = pushToken;
+    if (pt != null && pt.isNotEmpty && api.token != null) {
+      unawaited(() async {
+        try {
+          await api.send('DELETE', '/auth/push-token', body: {'token': pt});
+        } catch (_) {}
+      }());
+    }
+    pushToken = null;
+    if (token != null) {
+      unawaited(api.logout());
+    }
+    token = null;
+    user = null;
+    api.token = null;
+    conversations = const [];
+    conversationsLoaded = false;
+    _messages.clear();
+    notifications = const [];
+    notificationsLoaded = false;
+    transactions = const [];
+    walletLoaded = false;
+    walletBalance = 0;
+    await _prefs?.remove('board_token');
+    notifyListeners();
+  }
+
+  Future<void> _syncUserContent() async {
+    if (token == null) return;
+    try {
+      final uid = user?.id;
+      if (uid != null && uid.isNotEmpty) {
+        final rows = await api.fetchUserListings(uid);
+        final byId = {for (final l in listings) l.id: l};
+        for (final l in rows.map(Listing.fromJson)) {
+          byId[l.id] = l;
+        }
+        listings = byId.values.toList();
+      }
+    } catch (_) {}
+    try {
+      final favs = await api.fetchFavorites();
+      favorites = {...favorites, ...favs};
+      await _prefs?.setStringList('okiok_favorites', favorites.toList());
+    } catch (_) {}
+    try {
+      final rows = await api.fetchConversations();
+      conversations = rows.map(Conversation.fromJson).toList();
+      conversationsLoaded = true;
+    } catch (_) {}
+    try {
+      final rows = await api.fetchNotifications();
+      notifications = rows.map(AppNotification.fromJson).toList();
+      notificationsLoaded = true;
+    } catch (_) {}
+    try {
+      final w = await api.fetchWallet();
+      final tx = w['transactions'] is List ? ApiClient.asList(w['transactions']) : ApiClient.asList(w);
+      transactions = tx.map(WalletTransaction.fromJson).toList();
+      walletBalance = asDouble(w['balance'] ?? w['wallet_balance'], 0);
+      walletLoaded = true;
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> updateProfile({String? name, String? phone, String? city}) async {
+    final current = user;
+    if (current == null) return;
+    final next = User(
+      id: current.id, name: name ?? current.name, email: current.email, phone: phone ?? current.phone,
+      role: current.role, city: city ?? current.city, avatar: current.avatar, isVerified: current.isVerified,
+      companyId: current.companyId, companyName: current.companyName, createdAt: current.createdAt,
+    );
+    // Сначала сервер: при ошибке локальный профиль не должен выглядеть
+    // сохранённым (раньше исключение проглатывалось и показывался успех).
+    if (token != null) {
+      await api.patchProfile({
+        if (name != null) 'name': name,
+        if (phone != null) 'phone': phone,
+        if (city != null) 'city': city,
+      });
+    }
+    user = next;
+    notifyListeners();
+  }
+
+  // ─────────────────────────────── Сообщения ───────────────────────────────
+
+  Future<void> ensureConversations() async {
+    if (conversationsLoaded) return;
+    if (token == null) {
+      conversations = const [];
+      conversationsLoaded = true;
+      notifyListeners();
+      return;
+    }
+    try {
+      final rows = await api.fetchConversations();
+      conversations = rows.map(Conversation.fromJson).toList();
+    } catch (_) {
+      conversations = const [];
+    }
+    conversationsLoaded = true;
+    notifyListeners();
+  }
+
+  /// Повторно загрузить список диалогов с сервера.
+  Future<void> reloadConversations() async {
+    conversationsLoaded = false;
+    await ensureConversations();
+  }
+
+  List<ChatMessage> messagesOf(String conversationId) => _messages[conversationId] ?? const [];
+
+  Future<void> loadMessages(String conversationId) async {
+    try {
+      final rows = await api.fetchMessages(conversationId);
+      _messages[conversationId] = rows.map((r) => ChatMessage.fromJson(r, currentUserId: user?.id)).toList();
+      notifyListeners();
+    } catch (_) {
+      _messages.putIfAbsent(conversationId, () => const []);
+    }
+  }
+
+  Future<void> sendMessage(
+    String conversationId,
+    String text, {
+    List<int>? fileBytes,
+    String? fileName,
+    String? fileMime,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty && fileBytes == null) return;
+    if (!isAuthed) throw ApiException('Войдите, чтобы отправить сообщение');
+    final Map<String, dynamic> row = fileBytes != null
+        ? await api.sendMessageWithAttachment(
+            conversationId,
+            body: trimmed,
+            bytes: fileBytes,
+            filename: fileName ?? 'file',
+            mimeType: fileMime,
+          )
+        : await api.sendMessage(conversationId, trimmed);
+    final msg = row['id'] != null
+        ? ChatMessage.fromJson(row, currentUserId: user?.id)
+        : ChatMessage(
+            id: 'local-${DateTime.now().microsecondsSinceEpoch}',
+            text: trimmed,
+            isMine: true,
+            createdAt: DateTime.now().toIso8601String(),
+          );
+    final list = List<ChatMessage>.of(messagesOf(conversationId))..add(msg);
+    _messages[conversationId] = list;
+    conversations = conversations.map((c) => c.id == conversationId ? c.copyWith(preview: trimmed, updatedAt: msg.createdAt) : c).toList();
+    notifyListeners();
+  }
+
+  Conversation? conversationById(String id) {
+    for (final c in conversations) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  void markConversationRead(String id) {
+    conversations = conversations.map((c) => c.id == id ? c.copyWith(unreadCount: 0) : c).toList();
+    notifyListeners();
+    if (isAuthed) {
+      unawaited(api.markConversationRead(id));
+    }
+  }
+
+  /// Открыть чат по объявлению; возвращает id диалога.
+  Future<String> startConversation(Listing listing) async {
+    final existing = conversations.where((c) => c.listingId == listing.id).toList();
+    if (existing.isNotEmpty) return existing.first.id;
+    if (!isAuthed) throw ApiException('Войдите, чтобы написать продавцу');
+    final remoteId = await api.findOrCreateConversation(listingId: listing.id);
+    if (remoteId == null) throw ApiException('Не удалось создать диалог. Попробуйте ещё раз.');
+    final rows = await api.fetchConversations();
+    conversations = rows.map(Conversation.fromJson).toList();
+    conversationsLoaded = true;
+    notifyListeners();
+    unawaited(RuStoreReview.recordAction());
+    return remoteId;
+  }
+
+  // ─────────────────────────────── Уведомления ───────────────────────────────
+
+  Future<void> ensureNotifications() async {
+    if (notificationsLoaded) return;
+    if (token == null) {
+      notifications = const [];
+      notificationsLoaded = true;
+      notifyListeners();
+      return;
+    }
+    try {
+      final rows = await api.fetchNotifications();
+      notifications = rows.map(AppNotification.fromJson).toList();
+    } catch (_) {
+      notifications = const [];
+    }
+    notificationsLoaded = true;
+    notifyListeners();
+  }
+
+  void markNotificationRead(String id) {
+    notifications = notifications.map((n) => n.id == id ? n.copyWith(isRead: true) : n).toList();
+    notifyListeners();
+    if (isAuthed) {
+      unawaited(api.markNotificationRead(id));
+    }
+  }
+
+  void markAllNotificationsRead() {
+    notifications = notifications.map((n) => n.copyWith(isRead: true)).toList();
+    notifyListeners();
+    if (isAuthed) {
+      unawaited(api.markAllNotificationsRead());
+    }
+  }
+
+  /// Обновить список уведомлений с сервера (например, после push).
+  Future<void> refreshNotifications() async {
+    if (!isAuthed) return;
+    try {
+      final rows = await api.fetchNotifications();
+      notifications = rows.map(AppNotification.fromJson).toList();
+      notificationsLoaded = true;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Завершает вход через MAX и применяет полученную сессию OkiOk.
+  Future<Map<String, dynamic>> completeMaxAuth(String id, String token) async {
+    final res = await api.maxAuthComplete(id, token);
+    final t = nonEmpty(res['token']);
+    final u = res['user'] is Map ? User.fromJson(ApiClient.asMap(res['user'])) : null;
+    if (t != null && u != null) {
+      await _applyAuth(t, u);
+    }
+    return res;
+  }
+
+  // ─────────────────────────── Уведомления (настройки) ───────────────────────────
+
+  Map<String, bool> notificationSettings = const {};
+  bool notificationSettingsLoaded = false;
+
+  Future<void> ensureNotificationSettings() async {
+    if (notificationSettingsLoaded || !isAuthed) return;
+    try {
+      final s = await api.fetchNotificationSettings();
+      notificationSettings = {
+        'email': asBool(s['email'] ?? true),
+        'site': asBool(s['site'] ?? true),
+      };
+    } catch (_) {
+      notificationSettings = const {};
+    }
+    notificationSettingsLoaded = true;
+    notifyListeners();
+  }
+
+  Future<void> saveNotificationSetting(String key, bool value) async {
+    final next = {...notificationSettings, key: value};
+    notificationSettings = next;
+    notifyListeners();
+    try {
+      await api.updateNotificationSettings(next);
+    } catch (_) {
+      // Локальное состояние остаётся; повторим при следующем изменении.
+    }
+  }
+
+  // ─────────────────────────────── Кошелёк ───────────────────────────────
+
+  Future<void> ensureWallet() async {
+    if (walletLoaded) return;
+    if (token == null) {
+      transactions = const [];
+      walletBalance = 0;
+      walletLoaded = true;
+      notifyListeners();
+      return;
+    }
+    try {
+      final w = await api.fetchWallet();
+      final tx = w['transactions'] is List ? ApiClient.asList(w['transactions']) : ApiClient.asList(w);
+      transactions = tx.map(WalletTransaction.fromJson).toList();
+      walletBalance = asDouble(w['balance'] ?? w['wallet_balance'], 0);
+    } catch (_) {
+      transactions = const [];
+      walletBalance = 0;
+    }
+    walletLoaded = true;
+    notifyListeners();
+  }
+
+  // ─────────────────────────────── Кабинет ───────────────────────────────
+
+  Future<void> boostListing(String id) async {
+    await api.send('POST', '/listings/$id/promote', body: {'type': 'boost'});
+    listings = listings.map((l) => l.id == id ? l.copyWith(status: 'boosted') : l).toList();
+    notifyListeners();
+  }
+
+  Future<void> deleteListing(String id) async {
+    await api.deleteListing(id);
+    await forgetListing(id);
+  }
+
+  List<Listing> get myListings {
+    final uid = user?.id;
+    if (uid == null) return const [];
+    return listings.where((l) => l.userId == uid).toList();
+  }
+
+  // ─────────────────────────────── Публикация ───────────────────────────────
+
+  Future<Listing> createListing({
+    required String title,
+    required String description,
+    required double price,
+    double? oldPrice,
+    required Category category,
+    required String city,
+    String condition = 'good',
+    String? phone,
+    String? district,
+    List<String> images = const [],
+    bool hidePhone = false,
+    String currency = 'RUB',
+    String? videoUrl,
+    Map<String, dynamic>? filters,
+    bool isUrgent = false,
+    bool isHighlighted = false,
+    bool isFeatured = false,
+  }) async {
+    final video = videoUrl?.trim() ?? '';
+    final payload = <String, dynamic>{
+      'title': title.trim(),
+      'description': description.trim(),
+      'price': price,
+      if (oldPrice != null && oldPrice > price) 'old_price': oldPrice,
+      'currency': currency,
+      'category_id': category.id,
+      'city': city,
+      'images': images,
+      if (video.isNotEmpty) 'video_url': video,
+      'status': 'pending',
+      'slug': _slugify(title),
+      'condition': condition,
+      'hide_phone': hidePhone,
+      'type': 'regular',
+      if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+      if (district != null && district.trim().isNotEmpty) 'district': district.trim(),
+      if (filters != null && filters.isNotEmpty) 'filters': filters,
+      'is_urgent': isUrgent,
+      'is_highlighted': isHighlighted,
+      'is_featured': isFeatured,
+    };
+
+    Listing? created;
+    final row = await api.createListing(payload);
+    if (row['id'] != null) created = Listing.fromJson(row);
+    if (created == null) throw ApiException('Сервер не вернул данные объявления.');
+    if (video.isNotEmpty) {
+      try {
+        await api.saveListingVideo(created.id, video);
+      } catch (_) {
+        // Объявление сохранено — видео можно прикрепить повторно при редактировании.
+      }
+    }
+
+    listings = [created, ...listings];
+    if (created.isFeatured) featured = [created, ...featured];
+    notifyListeners();
+    unawaited(RuStoreReview.recordAction());
+    return created;
+  }
+
+  /// Редактирование существующего объявления (локально + API при наличии сети).
+  Future<Listing> updateListing(
+    String id, {
+    required String title,
+    required String description,
+    required double price,
+    double? oldPrice,
+    required Category category,
+    required String city,
+    String condition = 'good',
+    String? phone,
+    String? district,
+    List<String> images = const [],
+    bool isUrgent = false,
+    bool isHighlighted = false,
+    bool isFeatured = false,
+    bool hidePhone = false,
+    String? currency,
+    String? videoUrl,
+    Map<String, dynamic>? filters,
+  }) async {
+    final index = listings.indexWhere((l) => l.id == id);
+    final prev = index >= 0 ? listings[index] : null;
+    final nextCurrency = currency ?? prev?.currency ?? 'RUB';
+    final video = videoUrl?.trim() ?? '';
+    final row = await api.updateListing(id, {
+      'title': title.trim(),
+      'description': description.trim(),
+      'price': price,
+      'old_price': oldPrice != null && oldPrice > price ? oldPrice : null,
+      'currency': nextCurrency,
+      'category_id': category.id,
+      'city': city,
+      'images': images,
+      if (video.isNotEmpty) 'video_url': video,
+      'status': 'pending',
+      'condition': condition,
+      'phone': phone,
+      'district': district,
+      'hide_phone': hidePhone,
+      'type': prev?.type ?? 'regular',
+      if (filters != null && filters.isNotEmpty) 'filters': filters,
+      'is_urgent': isUrgent,
+      'is_highlighted': isHighlighted,
+      'is_featured': isFeatured,
+    });
+    if (video.isNotEmpty) {
+      try {
+        await api.saveListingVideo(id, video);
+      } catch (_) {
+        // Объявление сохранено — видео можно прикрепить повторно при редактировании.
+      }
+    }
+    final updated = Listing(
+      id: id,
+      title: title.trim(),
+      slug: nonEmpty(row['slug']) ?? prev?.slug ?? '${_slugify(title)}-${DateTime.now().millisecondsSinceEpoch % 100000}',
+      description: description.trim(),
+      price: price,
+      currency: nextCurrency,
+      categoryId: category.id,
+      categoryName: category.name,
+      categorySlug: category.slug,
+      city: city,
+      district: district,
+      images: images,
+      status: nonEmpty(row['status']) ?? prev?.status ?? 'pending',
+      userId: prev?.userId ?? user?.id ?? '',
+      sellerName: prev?.sellerName ?? user?.name ?? 'Продавец',
+      phone: phone,
+      hidePhone: hidePhone,
+      viewsCount: prev?.viewsCount ?? 0,
+      condition: condition,
+      isFeatured: isFeatured,
+      isHighlighted: isHighlighted,
+      isUrgent: isUrgent,
+      type: prev?.type ?? 'regular',
+      createdAt: prev?.createdAt ?? DateTime.now().toIso8601String(),
+      companyId: prev?.companyId,
+      companyName: prev?.companyName,
+      companySlug: prev?.companySlug,
+      companyLogo: prev?.companyLogo,
+      facts: [
+        if (condition.isNotEmpty) ListingFact(label: 'Состояние', value: condition == 'new' ? 'Новое' : 'Хорошее'),
+        if (district != null && district.isNotEmpty) ListingFact(label: 'Район', value: district),
+      ],
+      isShopProduct: prev?.isShopProduct ?? false,
+    );
+    if (index >= 0) {
+      listings = [...listings]..[index] = updated;
+      featured = featured.map((l) => l.id == id ? updated : l).toList();
+    } else {
+      listings = [updated, ...listings];
+    }
+    notifyListeners();
+    return updated;
+  }
+
+  String _slugify(String text) {
+    const ru = {
+      'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e',
+      'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
+      'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u',
+      'ф': 'f', 'х': 'h', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'sch', 'ъ': '',
+      'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya',
+    };
+    final lower = text.toLowerCase();
+    final out = StringBuffer();
+    for (final ch in lower.split('')) {
+      out.write(ru[ch] ?? ch);
+    }
+    return out
+        .toString()
+        .replaceAll(RegExp(r'[^a-z0-9\s-]'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '-')
+        .replaceAll(RegExp(r'-+'), '-');
+  }
+}
+
+extension ConversationCopy on Conversation {
+  Conversation copyWith({String? preview, int? unreadCount, String? updatedAt}) => Conversation(
+        id: id, title: title, avatar: avatar, preview: preview ?? this.preview,
+        unreadCount: unreadCount ?? this.unreadCount, updatedAt: updatedAt ?? this.updatedAt,
+        isSupport: isSupport, isOnline: isOnline, listingId: listingId,
+        listingTitle: listingTitle, listingImage: listingImage,
+        buyerId: buyerId, sellerId: sellerId,
+      );
+}
+
+extension AppNotificationCopy on AppNotification {
+  AppNotification copyWith({bool? isRead}) => AppNotification(
+        id: id, title: title, body: body, createdAt: createdAt,
+        isRead: isRead ?? this.isRead, type: type, link: link,
+      );
+}

@@ -1,0 +1,225 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../core/formatters.dart';
+import '../data/models.dart';
+import '../state/app_state.dart';
+import '../theme/tokens.dart';
+import '../widgets/app_shell.dart';
+import '../widgets/common.dart';
+
+/// Уведомления — перенос `NotificationsPage.tsx`:
+/// список карточек с отметкой о прочтении, «Прочитать все» и переходом по ссылке.
+class NotificationsPage extends StatefulWidget {
+  const NotificationsPage({super.key});
+
+  @override
+  State<NotificationsPage> createState() => _NotificationsPageState();
+}
+
+class _NotificationsPageState extends State<NotificationsPage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => context.read<AppState>().ensureNotifications());
+  }
+
+  void _open(AppNotification n) {
+    final state = context.read<AppState>();
+    if (!n.isRead) state.markNotificationRead(n.id);
+    final link = n.link;
+    if (link == null || link.isEmpty) return;
+    if (link.startsWith('/')) {
+      Navigator.of(context).pushNamed(link);
+    } else {
+      showOkiToast(context, 'Ссылка из уведомления: $link');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    final state = context.watch<AppState>();
+    final items = state.notifications;
+    final unread = state.unreadNotificationsCount;
+
+    return AppShell(
+      activePath: '/notifications',
+      child: RefreshIndicator(
+        color: c.primary,
+        onRefresh: () async {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        },
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 0, OkiMetrics.pagePadding, 28),
+          children: [
+            const SizedBox(height: 18),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Личный кабинет', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.primary)),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(Icons.notifications_none_rounded, size: 24, color: c.text),
+                          const SizedBox(width: 7),
+                          Flexible(
+                            child: Text('Уведомления', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -1, height: 1.12, color: c.text)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        unread > 0 ? '$unread ${plural(unread, 'непрочитанное', 'непрочитанных', 'непрочитанных')}' : 'Все уведомления прочитаны',
+                        style: TextStyle(fontSize: 13, color: c.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (unread > 0)
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      state.markAllNotificationsRead();
+                      showOkiToast(context, 'Все уведомления прочитаны');
+                    },
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      backgroundColor: c.primaryContainer,
+                      foregroundColor: c.onContainer,
+                      side: BorderSide.none,
+                      textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    icon: const Icon(Icons.done_all_rounded, size: 16),
+                    label: const Text('Прочитать все'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (!state.notificationsLoaded)
+              for (var i = 0; i < 4; i++) ...[
+                if (i > 0) const SizedBox(height: 9),
+                const Skeleton(height: 84, radius: 18),
+              ]
+            else if (items.isEmpty)
+              const OkiEmptyState(
+                icon: Icons.notifications_none_rounded,
+                title: 'Нет уведомлений',
+                message: 'Здесь появятся ответы на объявления, сообщения и новости сервиса.',
+              )
+            else
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const SizedBox(height: 9),
+                _NotifTile(n: items[i], onTap: () => _open(items[i])),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NotifTile extends StatelessWidget {
+  const _NotifTile({required this.n, required this.onTap});
+  final AppNotification n;
+  final VoidCallback onTap;
+
+  IconData get _icon {
+    switch (n.type) {
+      case 'message':
+        return Icons.chat_bubble_outline_rounded;
+      case 'listing':
+        return Icons.sell_outlined;
+      case 'wallet':
+        return Icons.account_balance_wallet_outlined;
+      case 'forum':
+        return Icons.forum_outlined;
+      default:
+        return Icons.notifications_none_rounded;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    return Material(
+      color: n.isRead ? c.card : c.primaryContainer.withValues(alpha: c.isDark ? 0.38 : 0.45),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: n.isRead ? c.outline.withValues(alpha: 0.55) : c.primary.withValues(alpha: 0.35)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(13),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(color: n.isRead ? c.container : c.primary, shape: BoxShape.circle),
+                alignment: Alignment.center,
+                child: Icon(_icon, size: 19, color: n.isRead ? c.muted : c.onPrimary),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            n.title,
+                            style: TextStyle(fontSize: 14, fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800, height: 1.3, color: c.text),
+                          ),
+                        ),
+                        if (!n.isRead)
+                          Container(
+                            margin: const EdgeInsets.only(left: 8, top: 5),
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(color: c.primary, shape: BoxShape.circle),
+                          ),
+                      ],
+                    ),
+                    if (n.body.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(n.body, style: TextStyle(fontSize: 12.5, height: 1.45, color: c.muted)),
+                    ],
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(Icons.schedule_rounded, size: 12, color: c.muted),
+                        const SizedBox(width: 4),
+                        Text(formatDateTime(n.createdAt), style: TextStyle(fontSize: 11.5, color: c.muted)),
+                        const Spacer(),
+                        if (n.link != null && n.link!.isNotEmpty)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('Открыть', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.primary)),
+                              const SizedBox(width: 2),
+                              Icon(Icons.chevron_right_rounded, size: 15, color: c.primary),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

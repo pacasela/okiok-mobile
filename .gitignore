@@ -1,0 +1,63 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# PEPK-архив подписи (зашифрованный закрытый ключ) не коммитим
+/signing/pepk_out.zip
+
+# Widget Preview related
+.widget_preview/
+
+# --- Секреты и материалы подписи (никогда не коммитить) ---
+# android/.gitignore уже исключает key.properties и *.jks; дублируем здесь,
+# чтобы правило работало и при копировании проекта в другую структуру.
+/android/key.properties
+/android/local.properties
+**/*.jks
+**/*.keystore
+# PEPK-архив и сертификаты выгрузки
+/signing/
+# Скриншоты могут содержать персональные данные реальных аккаунтов
+/screenshots/

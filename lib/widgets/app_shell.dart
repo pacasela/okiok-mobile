@@ -1,0 +1,143 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/tokens.dart';
+import '../widgets/bottom_nav.dart';
+import '../widgets/header.dart';
+
+/// Оболочка экрана: шапка OkiOk + прокручиваемое содержимое + нижняя навигация.
+/// Полный аналог `AppLayout.tsx` на мобильной вёрстке.
+class AppShell extends StatelessWidget {
+  const AppShell({
+    super.key,
+    required this.child,
+    this.activePath = '',
+    this.showBottomNav = true,
+    this.background,
+    this.bottomBar,
+  });
+
+  final Widget child;
+  final String activePath;
+  final bool showBottomNav;
+  final Color? background;
+
+  /// Дополнительная закреплённая панель над нижней навигацией (например,
+  /// действия на странице объявления). Не перекрывает контент: находится
+  /// в `bottomNavigationBar` и учитывается `Scaffold` при раскладке.
+  final Widget? bottomBar;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = (bottomBar == null && !showBottomNav)
+        ? null
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (bottomBar != null) bottomBar!,
+              if (showBottomNav) OkiBottomNav(activePath: activePath),
+            ],
+          );
+    return Scaffold(
+      backgroundColor: background,
+      body: Column(
+        children: [
+          const OkiHeader(),
+          Expanded(
+            child: SafeArea(
+              top: false,
+              bottom: !showBottomNav && bottomBar == null,
+              child: child,
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: bottom,
+    );
+  }
+}
+
+/// Внутренняя страница с кнопкой «Назад» (для экранов, открытых из меню/каталога).
+class OkiSubPage extends StatelessWidget {
+  const OkiSubPage({
+    super.key,
+    required this.title,
+    required this.child,
+    this.actions,
+    this.showBottomNav = true,
+    this.activePath = '',
+    this.bottomBar,
+    this.subtitle,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget child;
+  final List<Widget>? actions;
+  final bool showBottomNav;
+  final String activePath;
+  final Widget? bottomBar;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _SubHeader(title: title, subtitle: subtitle, actions: actions),
+            Expanded(child: child),
+          ],
+        ),
+      ),
+      bottomNavigationBar: showBottomNav ? OkiBottomNav(activePath: activePath) : null,
+    );
+  }
+}
+
+class _SubHeader extends StatelessWidget {
+  const _SubHeader({required this.title, this.subtitle, this.actions});
+
+  final String title;
+  final String? subtitle;
+  final List<Widget>? actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(bottom: BorderSide(color: c.outline.withValues(alpha: 0.35))),
+      ),
+      padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () {
+              final nav = Navigator.of(context);
+              if (nav.canPop()) {
+                nav.pop();
+              } else {
+                nav.pushReplacementNamed('/');
+              }
+            },
+            icon: Icon(Icons.arrow_back_rounded, color: c.text, size: 22),
+            tooltip: 'Назад',
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3, color: c.text)),
+                if (subtitle != null)
+                  Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c.muted)),
+              ],
+            ),
+          ),
+          if (actions != null) ...actions!,
+        ],
+      ),
+    );
+  }
+}

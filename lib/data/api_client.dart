@@ -1,0 +1,1107 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+
+class ApiException implements Exception {
+  ApiException(this.message, {this.statusCode});
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}
+
+/// REST-клиент OkiOk. Базовый адрес задаётся при сборке:
+/// `--dart-define=API_BASE_URL=https://okiok.ru/api` (по умолчанию он же).
+class ApiClient {
+  ApiClient({http.Client? client, String? baseUrl})
+      : _http = client ?? http.Client(),
+        baseUrl = (baseUrl ?? const String.fromEnvironment('API_BASE_URL', defaultValue: 'https://okiok.ru/api')).replaceAll(RegExp(r'/+$'), '');
+
+  final http.Client _http;
+  final String baseUrl;
+  String? token;
+
+  static const _timeout = Duration(seconds: 9);
+
+  Map<String, String> get _headers => {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+
+  Uri _uri(String path, [Map<String, dynamic>? query]) {
+    final clean = <String, String>{};
+    query?.forEach((k, v) {
+      if (v == null) return;
+      final s = v.toString();
+      if (s.isEmpty) return;
+      clean[k] = s;
+    });
+    final uri = Uri.parse('$baseUrl$path');
+    return clean.isEmpty ? uri : uri.replace(queryParameters: {...uri.queryParameters, ...clean});
+  }
+
+  Future<dynamic> send(String method, String path, {Map<String, dynamic>? query, Object? body, Duration? timeout}) async {
+    final uri = _uri(path, query);
+    try {
+      late http.Response res;
+      final encoded = body == null ? null : jsonEncode(body);
+      switch (method) {
+        case 'GET':
+          res = await _http.get(uri, headers: _headers).timeout(timeout ?? _timeout);
+          break;
+        case 'POST':
+          res = await _http.post(uri, headers: _headers, body: encoded).timeout(timeout ?? _timeout);
+          break;
+        case 'PATCH':
+          res = await _http.patch(uri, headers: _headers, body: encoded).timeout(timeout ?? _timeout);
+          break;
+        case 'PUT':
+          res = await _http.put(uri, headers: _headers, body: encoded).timeout(timeout ?? _timeout);
+          break;
+        case 'DELETE':
+          res = await _http.delete(uri, headers: _headers, body: encoded).timeout(timeout ?? _timeout);
+          break;
+        default:
+          throw ApiException('Неподдерживаемый метод $method');
+      }
+      return _decode(res);
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw ApiException('Сервер не отвечает. Проверьте подключение к интернету.');
+    } on SocketException {
+      throw ApiException('Нет подключения к интернету.');
+    } on http.ClientException catch (e) {
+      throw ApiException('Ошибка сети: ${e.message}');
+    } on FormatException {
+      throw ApiException('Некорректный ответ сервера.');
+    }
+  }
+
+  dynamic _decode(http.Response res) {
+    dynamic json;
+    if (res.bodyBytes.isNotEmpty) {
+      try {
+        json = jsonDecode(utf8.decode(res.bodyBytes));
+      } catch (_) {
+        json = null;
+      }
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) return json;
+    String? message;
+    if (json is Map) {
+      message = (json['message'] ?? json['error'] ?? json['detail'])?.toString();
+    }
+    throw ApiException(message?.isNotEmpty == true ? message! : _defaultError(res.statusCode), statusCode: res.statusCode);
+  }
+
+  String _defaultError(int code) {
+    switch (code) {
+      case 400:
+        return 'Некорректный запрос.';
+      case 401:
+        return 'Требуется авторизация.';
+      case 403:
+        return 'Доступ запрещён.';
+      case 404:
+        return 'Не найдено.';
+      case 409:
+        return 'Пользователь с такими данными уже существует.';
+      case 429:
+        return 'Слишком много попыток. Попробуйте позже.';
+      case 502:
+      case 503:
+      case 504:
+        return 'Сервер временно недоступен. Попробуйте ещё раз через несколько секунд.';
+      default:
+        return 'Ошибка сервера ($code). Попробуйте ещё раз.';
+    }
+  }
+
+  static Map<String, dynamic> asMap(dynamic v) {
+    if (v is Map<String, dynamic>) return v;
+    if (v is Map) return Map<String, dynamic>.from(v);
+    return const {};
+  }
+
+  static List<Map<String, dynamic>> asList(dynamic json) {
+    dynamic src = json;
+    if (src is Map) {
+      for (final key in ['data', 'items', 'listings', 'results', 'rows', 'categories', 'companies', 'regions']) {
+        if (src[key] is List) {
+          src = src[key];
+          break;
+        }
+      }
+      // Одиночная обёртка (`{favorites: [...]}`, `{notifications: [...]}` и т.п.).
+      if (identical(src, json) && src.length == 1 && src.values.first is List) {
+        src = src.values.first;
+      }
+    }
+    if (src is List) return src.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    return const [];
+  }
+
+  // ─────────────────────────── Публичные методы ───────────────────────────
+
+  Future<Map<String, dynamic>> fetchSettings() async {
+    final map = asMap(await send('GET', '/settings'));
+    return map['settings'] is Map ? asMap(map['settings']) : map;
+  }
+
+  /// `GET /geography` — регионы и города.
+  Future<List<Map<String, dynamic>>> fetchGeography() async {
+    final json = await send('GET', '/geography');
+    if (json is Map && json['regions'] is List) return asList(json['regions']);
+    return asList(json);
+  }
+
+  Future<List<Map<String, dynamic>>> fetchCategories() async => asList(await send('GET', '/categories'));
+
+  Future<List<Map<String, dynamic>>> fetchListings({
+    String? query,
+    String? categorySlug,
+    String? city,
+    String? sort,
+    bool? featured,
+    int page = 1,
+    int limit = 24,
+  }) async {
+    final json = await send('GET', '/listings', query: {
+      'q': query,
+      'search': query,
+      'category': categorySlug,
+      'city': city,
+      'sort': sort,
+      'featured': featured == true ? 'true' : null,
+      'page': page,
+      'limit': limit,
+    });
+    return asList(json);
+  }
+
+  /// `GET /listings/user/:userId` — объявления пользователя.
+  Future<List<Map<String, dynamic>>> fetchUserListings(String userId) async {
+    final json = await send('GET', '/listings/user/${Uri.encodeComponent(userId)}');
+    if (json is Map && json['listings'] is List) return asList(json['listings']);
+    return asList(json);
+  }
+
+  Future<List<Map<String, dynamic>>> fetchFeatured({int limit = 8}) async =>
+      asList(await send('GET', '/listings/featured', query: {'limit': limit}));
+
+  Future<Map<String, dynamic>?> fetchListingBySlug(String slug) async {
+    final json = await send('GET', '/listings/${Uri.encodeComponent(slug)}');
+    dynamic source = json;
+    if (json is Map) {
+      for (final key in const ['listing', 'data', 'product']) {
+        if (json[key] is Map) {
+          source = json[key];
+          break;
+        }
+      }
+    }
+    final map = asMap(source);
+    return map.isEmpty ? null : map;
+  }
+
+  /// `GET /listings/by-id/:id` — объявление по id (обновление после покупки услуги).
+  Future<Map<String, dynamic>?> fetchListingById(String id) async {
+    final json = await send('GET', '/listings/by-id/${Uri.encodeComponent(id)}');
+    dynamic source = json;
+    if (json is Map) {
+      for (final key in const ['listing', 'data', 'product']) {
+        if (json[key] is Map) {
+          source = json[key];
+          break;
+        }
+      }
+    }
+    final map = asMap(source);
+    return map.isEmpty ? null : map;
+  }
+
+  /// `GET /listings/:slug/similar` — похожие объявления (как в веб-версии).
+  Future<List<Map<String, dynamic>>> fetchSimilarListings(String slug) async =>
+      asList(await send('GET', '/listings/${Uri.encodeComponent(slug)}/similar'));
+
+  Future<void> incrementViews(String id) async {
+    try {
+      await send('POST', '/listings/$id/views');
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> fetchCompanies({int limit = 24}) async =>
+      asList(await send('GET', '/companies', query: {'limit': limit}));
+
+  Future<List<Map<String, dynamic>>> fetchAllCompanies() async {
+    final json = await send('GET', '/companies/all');
+    if (json is Map && json['companies'] is List) return asList(json['companies']);
+    return asList(json);
+  }
+
+  Future<Map<String, dynamic>> createCompany(Map<String, dynamic> payload) async {
+    final json = await send('POST', '/companies', body: payload);
+    final map = asMap(json);
+    return map['company'] is Map ? asMap(map['company']) : map;
+  }
+
+  Future<Map<String, dynamic>> updateCompany(String id, Map<String, dynamic> payload) async {
+    final json = await send('PATCH', '/companies/${Uri.encodeComponent(id)}', body: payload);
+    final map = asMap(json);
+    return map['company'] is Map ? asMap(map['company']) : map;
+  }
+
+  /// `POST /companies/join/:code` — принять приглашение в компанию.
+  Future<Map<String, dynamic>> joinCompany(String code) async =>
+      asMap(await send('POST', '/companies/join/${Uri.encodeComponent(code)}'));
+
+  Future<void> subscribeCompany(String id) async {
+    await send('POST', '/companies/${Uri.encodeComponent(id)}/subscribe', body: const {});
+  }
+
+  Future<void> unsubscribeCompany(String id) async {
+    await send('DELETE', '/companies/${Uri.encodeComponent(id)}/subscribe');
+  }
+
+  Future<Map<String, dynamic>?> fetchCompanyBySlug(String slug) async {
+    final json = await send('GET', '/companies/${Uri.encodeComponent(slug)}');
+    final map = asMap(json is Map && json['data'] is Map ? json['data'] : json);
+    final company = map['company'] is Map ? asMap(map['company']) : map;
+    return company.isEmpty ? null : company;
+  }
+
+  /// `GET /profiles/:id` — публичный профиль (имя, аватар, дата регистрации).
+  Future<Map<String, dynamic>> fetchPublicProfile(String userId) async {
+    final map = asMap(await send('GET', '/profiles/${Uri.encodeComponent(userId)}'));
+    return map['profile'] is Map ? asMap(map['profile']) : map;
+  }
+
+  // ─────────────────────────────── Авторизация ───────────────────────────────
+
+  Future<Map<String, dynamic>> login(String email, String password) async {
+    final json = await send('POST', '/auth/login', body: {'email': email.trim(), 'password': password});
+    final map = asMap(json);
+    return map['data'] is Map ? asMap(map['data']) : map;
+  }
+
+  Future<Map<String, dynamic>> register({
+    required String name,
+    required String email,
+    required String password,
+    String? phone,
+    String? accountType,
+    Map<String, dynamic>? company,
+  }) async {
+    final json = await send('POST', '/auth/register', body: {
+      'name': name.trim(),
+      'email': email.trim(),
+      'password': password,
+      if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+      if (accountType != null && accountType.isNotEmpty) 'account_type': accountType,
+      if (company != null && company.isNotEmpty) 'company': company,
+    });
+    final map = asMap(json);
+    return map['data'] is Map ? asMap(map['data']) : map;
+  }
+
+  Future<Map<String, dynamic>> verifyEmail(String email, String code) async {
+    final json = await send('POST', '/auth/verify-email', body: {'email': email.trim(), 'code': code.trim()});
+    final map = asMap(json);
+    return map['data'] is Map ? asMap(map['data']) : map;
+  }
+
+  Future<void> resendCode(String email) async {
+    await send('POST', '/auth/resend-code', body: {'email': email.trim()});
+  }
+
+  Future<void> forgotPassword(String email) async {
+    await send('POST', '/auth/forgot-password', body: {'email': email.trim()});
+  }
+
+  Future<Map<String, dynamic>> me() async {
+    final json = await send('GET', '/auth/me');
+    final map = asMap(json);
+    return map['user'] is Map ? asMap(map['user']) : (map['data'] is Map ? asMap(map['data']) : map);
+  }
+
+  Future<void> logout() async {
+    try {
+      await send('POST', '/auth/logout');
+    } catch (_) {}
+  }
+
+  // ──────────────────────────────── Избранное ────────────────────────────────
+
+  Future<List<String>> fetchFavorites() async {
+    final list = asList(await send('GET', '/favorites'));
+    return list.map((e) => (e['listing_id'] ?? e['id'] ?? (e['listing'] is Map ? (e['listing'] as Map)['id'] : ''))?.toString() ?? '').where((e) => e.isNotEmpty).toList();
+  }
+
+  Future<void> addFavorite(String listingId) async {
+    await send('POST', '/favorites/$listingId');
+  }
+
+  Future<void> removeFavorite(String listingId) async {
+    await send('DELETE', '/favorites/$listingId');
+  }
+
+  // ─────────────────────────────── Объявления ───────────────────────────────
+
+  Future<Map<String, dynamic>> createListing(Map<String, dynamic> payload) async {
+    final json = await send('POST', '/listings', body: payload);
+    final map = asMap(json);
+    if (map['listing'] is Map) return asMap(map['listing']);
+    if (map['data'] is Map) return asMap(map['data']);
+    return map;
+  }
+
+  Future<Map<String, dynamic>> updateListing(String id, Map<String, dynamic> payload) async {
+    final json = await send('PATCH', '/listings/$id', body: payload);
+    final map = asMap(json);
+    if (map['listing'] is Map) return asMap(map['listing']);
+    if (map['data'] is Map) return asMap(map['data']);
+    return map;
+  }
+
+  Future<void> deleteListing(String id) async {
+    await send('DELETE', '/listings/$id');
+  }
+
+  /// Видео объявления (`POST /listings/:id/media`, как `saveListingVideo` из веб-версии).
+  Future<void> saveListingVideo(String listingId, String url) async {
+    await send('POST', '/listings/$listingId/media', body: {
+      'kind': 'video',
+      'url': url,
+      'sort_order': 0,
+    });
+  }
+
+  // ─────────────────────── Классификатор (характеристики) ───────────────────────
+
+  /// Схема категории: атрибуты и сценарий публикации
+  /// (`GET /classification/categories/:id/schema`).
+  Future<Map<String, dynamic>> fetchCategorySchema(String categoryId, {bool includeArchived = false}) async {
+    final data = await send('GET', '/classification/categories/${Uri.encodeComponent(categoryId)}/schema', query: {
+      if (includeArchived) 'include_archived': '1',
+    });
+    return asMap(data);
+  }
+
+  // ─────────────────────────────── Сообщения ───────────────────────────────
+
+  Future<List<Map<String, dynamic>>> fetchConversations() async =>
+      asList(await send('GET', '/conversations'));
+
+  Future<List<Map<String, dynamic>>> fetchMessages(String conversationId) async {
+    final json = await send('GET', '/conversations/$conversationId/messages');
+    if (json is Map && json['messages'] is List) return asList(json['messages']);
+    return asList(json);
+  }
+
+  Future<Map<String, dynamic>> sendMessage(String conversationId, String text) async {
+    final json = await send('POST', '/conversations/$conversationId/messages', body: {'body': text});
+    final map = asMap(json);
+    return map['message'] is Map ? asMap(map['message']) : map;
+  }
+
+  /// `POST /conversations/:id/messages` (multipart, поле `file`) — сообщение
+  /// с вложением, как `sendMessageWithAttachment` из веб-версии.
+  Future<Map<String, dynamic>> sendMessageWithAttachment(
+    String conversationId, {
+    String body = '',
+    required List<int> bytes,
+    required String filename,
+    String? mimeType,
+  }) async {
+    final request = http.MultipartRequest('POST', _uri('/conversations/$conversationId/messages'));
+    request.headers.addAll({for (final e in _headers.entries) if (e.key.toLowerCase() != 'content-type') e.key: e.value});
+    request.fields['body'] = body;
+    request.files.add(http.MultipartFile.fromBytes(
+      'file',
+      bytes,
+      filename: filename.isEmpty ? 'file' : filename,
+      contentType: mimeType == null || mimeType.isEmpty ? null : http.MediaType.parse(mimeType),
+    ));
+    try {
+      final streamed = await _http.send(request).timeout(const Duration(seconds: 30));
+      final res = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 30));
+      final map = asMap(_decode(res));
+      return map['message'] is Map ? asMap(map['message']) : map;
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw ApiException('Сервер не отвечает. Проверьте подключение к интернету.');
+    } on SocketException {
+      throw ApiException('Нет подключения к интернету.');
+    } on http.ClientException catch (e) {
+      throw ApiException('Ошибка сети: ${e.message}');
+    }
+  }
+
+  Future<String?> findOrCreateConversation({String? listingId, String? userId}) async {
+    final json = await send('POST', '/conversations', body: {
+      if (listingId != null) 'listing_id': listingId,
+      if (userId != null) 'user_id': userId,
+    });
+    final map = asMap(json);
+    final conv = map['conversation'] is Map ? asMap(map['conversation']) : (map['data'] is Map ? asMap(map['data']) : map);
+    return (conv['id'] ?? map['id'] ?? map['conversation_id'])?.toString();
+  }
+
+  Future<void> markConversationRead(String conversationId) async {
+    try {
+      await send('PATCH', '/conversations/$conversationId/read');
+    } catch (_) {}
+  }
+
+  // ─────────────────────────────── Уведомления ───────────────────────────────
+
+  Future<List<Map<String, dynamic>>> fetchNotifications() async =>
+      asList(await send('GET', '/notifications'));
+
+  Future<void> markNotificationRead(String id) async {
+    await send('POST', '/notifications/$id/read');
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    await send('POST', '/notifications/read-all');
+  }
+
+  // ──────────────────────────────── Отзывы ────────────────────────────────
+
+  /// `GET /reviews/:targetType/:targetId` (`getReviews` из веб-версии).
+  Future<List<Map<String, dynamic>>> fetchReviews(String targetType, String targetId) async {
+    final json = await send('GET', '/reviews/${Uri.encodeComponent(targetType)}/${Uri.encodeComponent(targetId)}');
+    if (json is Map && json['reviews'] is List) return asList(json['reviews']);
+    return asList(json);
+  }
+
+  /// `GET /reviews/:targetType/:targetId/aggregate` — реальный рейтинг и число отзывов.
+  Future<Map<String, dynamic>> fetchRatingAggregate(String targetType, String targetId) async {
+    final map = asMap(await send('GET', '/reviews/${Uri.encodeComponent(targetType)}/${Uri.encodeComponent(targetId)}/aggregate'));
+    return map['aggregate'] is Map ? asMap(map['aggregate']) : map;
+  }
+
+  // ──────────────────────────────── Шопсы ────────────────────────────────
+
+  /// `POST /stories/:type/:id/like` (`toggleStoryLike` из веб-версии).
+  Future<Map<String, dynamic>> toggleStoryLike(String type, String storyId) async =>
+      asMap(await send('POST', '/stories/$type/${Uri.encodeComponent(storyId)}/like'));
+
+  /// `GET /stories/:type/:id/replies` — ответы на шопс.
+  Future<List<Map<String, dynamic>>> fetchStoryReplies(String type, String storyId) async {
+    final json = await send('GET', '/stories/$type/${Uri.encodeComponent(storyId)}/replies');
+    if (json is Map && json['replies'] is List) return asList(json['replies']);
+    return asList(json);
+  }
+
+  /// `POST /stories/:type/:id/replies` — ответ на шопс.
+  Future<Map<String, dynamic>> sendStoryReply(String type, String storyId, String message) async =>
+      asMap(await send('POST', '/stories/$type/${Uri.encodeComponent(storyId)}/replies', body: {'message': message}));
+
+  /// `GET /stories/shops/feed` (`fetchShopsFeed` из веб-версии).
+  Future<List<Map<String, dynamic>>> fetchShopsFeed({String tab = 'foryou', String? city, String? categoryId}) async {
+    final json = await send('GET', '/stories/shops/feed', query: {
+      'tab': tab,
+      'city': city,
+      'category_id': categoryId,
+    });
+    if (json is Map && json['stories'] is List) return asList(json['stories']);
+    return asList(json);
+  }
+
+  // ──────────────────────────────── Поддомен магазина ────────────────────────────────
+
+  /// `GET /companies/by-user` — компании текущего пользователя (auth).
+  Future<List<Map<String, dynamic>>> fetchUserCompanies() async =>
+      asList(await send('GET', '/companies/by-user'));
+
+  Future<Map<String, dynamic>> checkShopDomain(String name) async =>
+      asMap(await send('GET', '/services/domain/check', query: {'name': name}));
+
+  Future<Map<String, dynamic>> buyShopDomain({required String name, required String mode, required String companyId}) async =>
+      asMap(await send('POST', '/services/domain/buy', body: {'name': name, 'mode': mode, 'company_id': companyId}));
+
+  // ──────────────────────────────── Платные услуги ────────────────────────────────
+
+  /// Коды услуг, которые не показываем в приложении (свой домен магазина убран).
+  static const _hiddenServiceCodes = {'co_domain_rent', 'co_domain_buy'};
+
+  /// `GET /services` — каталог платных услуг (без услуг своего домена).
+  Future<List<Map<String, dynamic>>> fetchServices() async {
+    final json = await send('GET', '/services');
+    final list = json is Map && json['services'] is List ? asList(json['services']) : asList(json);
+    return list.where((s) => !_hiddenServiceCodes.contains('${s['code'] ?? ''}')).toList();
+  }
+
+  /// `POST /services/buy` — покупка услуги физлица с баланса.
+  Future<Map<String, dynamic>> buyService(String serviceId, {String? listingId}) async {
+    return asMap(await send('POST', '/services/buy', body: {
+      'service_id': serviceId,
+      'listing_id': listingId,
+    }));
+  }
+
+  /// `POST /services/buy-company` — покупка услуги/пакета для компании с баланса.
+  Future<Map<String, dynamic>> buyCompanyService(String serviceId, String companyId, {String? listingId, String? seoSlug}) async {
+    return asMap(await send('POST', '/services/buy-company', body: {
+      'service_id': serviceId,
+      'company_id': companyId,
+      if (listingId != null) 'listing_id': listingId,
+      if (seoSlug != null && seoSlug.isNotEmpty) 'seo_slug': seoSlug,
+    }));
+  }
+
+  // ──────────────────────────────── Кошелёк и промокоды ────────────────────────────────
+
+  /// `POST /promos/apply` — применение промокода.
+  Future<Map<String, dynamic>> applyPromo(String code) async =>
+      asMap(await send('POST', '/promos/apply', body: {'code': code}));
+
+  /// `POST /payments/topup` — создание платежа на пополнение кошелька.
+  ///
+  /// 502/503 от nginx означают, что запрос не дошёл до API (например, сервис
+  /// перезапускается), поэтому такой запрос безопасно повторить. Таймаут
+  /// больше серверного ожидания Т-Банка (15 с), чтобы не оборвать уже
+  /// создаваемый платёж.
+  Future<Map<String, dynamic>> topUpWallet(double amount, {String provider = 'tbank', String currency = 'RUB'}) async {
+    const retryDelays = [
+      Duration(milliseconds: 600),
+      Duration(milliseconds: 1000),
+      Duration(milliseconds: 1600),
+    ];
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return asMap(await send(
+          'POST',
+          '/payments/topup',
+          body: {'provider': provider, 'amount': amount, 'currency': currency},
+          timeout: const Duration(seconds: 25),
+        ));
+      } on ApiException catch (e) {
+        final transient = e.statusCode == 502 || e.statusCode == 503;
+        if (!transient) rethrow;
+        if (attempt >= retryDelays.length) {
+          throw ApiException(
+            'Платёжный сервис временно недоступен. Попробуйте ещё раз через несколько секунд.',
+            statusCode: e.statusCode,
+          );
+        }
+        await Future<void>.delayed(retryDelays[attempt]);
+      }
+    }
+  }
+
+  /// `GET /payments/providers` — доступные платёжные системы.
+  Future<List<Map<String, dynamic>>> fetchPaymentProviders() async {
+    final json = await send('GET', '/payments/providers');
+    if (json is Map && json['providers'] is List) return asList(json['providers']);
+    return asList(json);
+  }
+
+  // ────────────────────────── Личные шопсы (сторис) ──────────────────────────
+
+  Future<List<Map<String, dynamic>>> fetchUserStories() async {
+    final json = await send('GET', '/stories/users');
+    if (json is Map && json['stories'] is List) return asList(json['stories']);
+    return asList(json);
+  }
+
+  Future<Map<String, dynamic>> createUserStory(Map<String, dynamic> payload) async {
+    final json = await send('POST', '/stories/users', body: payload);
+    final map = asMap(json);
+    if (map['story'] is Map) return asMap(map['story']);
+    return map;
+  }
+
+  Future<void> deleteUserStory(String id) async {
+    await send('DELETE', '/stories/users/${Uri.encodeComponent(id)}');
+  }
+
+  Future<Map<String, dynamic>> extendUserStory(String id) async {
+    return asMap(await send('POST', '/stories/users/${Uri.encodeComponent(id)}/extend', body: const {}));
+  }
+
+  Future<List<Map<String, dynamic>>> fetchMyServices() async {
+    final json = await send('GET', '/services/my');
+    if (json is Map && json['orders'] is List) return asList(json['orders']);
+    return asList(json);
+  }
+
+  Future<Map<String, dynamic>> fetchStoryQuota() async => asMap(await send('GET', '/stories/quota'));
+
+  // ──────────────────────────────── Кошелёк ────────────────────────────────
+
+  /// Кошелёк: баланс из `/auth/me` (профиль) + операции из `/payments/transactions`.
+  /// Отдельного маршрута `/wallet` на сервере нет.
+  Future<Map<String, dynamic>> fetchWallet() async {
+    final me = asMap(await send('GET', '/auth/me'));
+    final user = me['user'] is Map ? asMap(me['user']) : me;
+    List<Map<String, dynamic>> transactions = const [];
+    try {
+      transactions = asList(await send('GET', '/payments/transactions'));
+    } catch (_) {
+      // История операций не критична для баланса.
+    }
+    return {
+      ...user,
+      'balance': user['balance'] ?? user['wallet_balance'],
+      'transactions': transactions,
+    };
+  }
+
+  Future<void> patchProfile(Map<String, dynamic> payload) async {
+    await send('PATCH', '/profiles/me', body: payload);
+  }
+
+  // ──────────────────────────────── MAX ────────────────────────────────
+
+  /// `POST /max/auth/init` — сессия входа через MAX-бота.
+  Future<Map<String, dynamic>> maxAuthInit({String platform = 'android'}) async =>
+      asMap(await send('POST', '/max/auth/init', body: {'platform': platform}));
+
+  /// `GET /max/auth/status/:id` — статус сессии (опрос).
+  Future<Map<String, dynamic>> maxAuthStatus(String id) async =>
+      asMap(await send('GET', '/max/auth/status/${Uri.encodeComponent(id)}'));
+
+  /// `POST /max/auth/complete` — завершение входа и выдача сессии OkiOk.
+  Future<Map<String, dynamic>> maxAuthComplete(String id, String token) async =>
+      asMap(await send('POST', '/max/auth/complete', body: {'id': id, 'token': token}));
+
+  /// `POST /max/auth/link/init` — привязка MAX к текущему аккаунту.
+  Future<Map<String, dynamic>> maxAuthLinkInit({String platform = 'android'}) async =>
+      asMap(await send('POST', '/max/auth/link/init', body: {'platform': platform}));
+
+  /// `DELETE /max/auth/link` — отвязка MAX.
+  Future<void> maxAuthUnlink() async {
+    await send('DELETE', '/max/auth/link');
+  }
+
+  /// `GET /max/link-status` — привязан ли MAX к аккаунту.
+  Future<Map<String, dynamic>> maxLinkStatus() async => asMap(await send('GET', '/max/link-status'));
+
+  // ──────────────────────────────── Уведомления ────────────────────────────────
+
+  Future<Map<String, dynamic>> fetchNotificationSettings() async {
+    final map = asMap(await send('GET', '/notifications/settings'));
+    return map['settings'] is Map ? asMap(map['settings']) : map;
+  }
+
+  Future<Map<String, dynamic>> updateNotificationSettings(Map<String, bool> settings) async {
+    final map = asMap(await send('PUT', '/notifications/settings', body: settings));
+    return map['settings'] is Map ? asMap(map['settings']) : map;
+  }
+
+  /// `GET /export/:type` (CSV) — выгрузка объявлений или сделок.
+  Future<String> downloadExport(String type) async {
+    final uri = _uri('/export/$type');
+    final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 30));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiException(_defaultError(res.statusCode), statusCode: res.statusCode);
+    }
+    return utf8.decode(res.bodyBytes, allowMalformed: true);
+  }
+
+  // ─────────────────────────────── Жалобы ───────────────────────────────
+
+  /// `POST /complaints` (`createComplaint` из веб-версии).
+  Future<Map<String, dynamic>> createComplaint({
+    required String targetType,
+    required String targetId,
+    required String reason,
+    String? details,
+  }) async {
+    final payload = <String, dynamic>{
+      'target_type': targetType,
+      'reason': reason,
+      if (details != null && details.isNotEmpty) 'details': details,
+    };
+    if (targetType == 'listing') payload['listing_id'] = targetId;
+    if (targetType == 'user') payload['target_user_id'] = targetId;
+    if (targetType == 'store') payload['store_id'] = targetId;
+    if (targetType == 'story') payload['story_id'] = targetId;
+    if (targetType == 'review') payload['review_id'] = targetId;
+    if (targetType == 'message') payload['message_id'] = targetId;
+    if (targetType == 'conversation') payload['conversation_id'] = targetId;
+    return asMap(await send('POST', '/complaints', body: payload));
+  }
+
+  // ─────────────────────────────── Загрузка файлов ───────────────────────────────
+
+  /// `POST /upload` (multipart, поле `file`) — как `uploadFile` из `src/lib/api.ts`.
+  /// Возвращает абсолютный URL загруженного файла.
+  Future<String> uploadFile({
+    required List<int> bytes,
+    required String filename,
+    String? mimeType,
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    final request = http.MultipartRequest('POST', _uri('/upload'));
+    // Content-Type выставляет сам MultipartRequest (multipart/form-data с boundary).
+    request.headers.addAll({for (final e in _headers.entries) if (e.key.toLowerCase() != 'content-type') e.key: e.value});
+    request.files.add(http.MultipartFile.fromBytes(
+      'file',
+      bytes,
+      filename: filename.isEmpty ? 'file' : filename,
+      contentType: mimeType == null || mimeType.isEmpty ? null : http.MediaType.parse(mimeType),
+    ));
+    try {
+      final streamed = await _http.send(request).timeout(timeout);
+      final res = await http.Response.fromStream(streamed).timeout(timeout);
+      final data = _decode(res);
+      dynamic raw;
+      if (data is Map) {
+        raw = data['url'] ?? data['path'] ?? data['file_url'];
+        if (raw == null && data['file'] is Map) raw = (data['file'] as Map)['url'];
+      }
+      final url = raw?.toString().trim() ?? '';
+      if (url.isEmpty) throw ApiException('Сервер не вернул ссылку на загруженный файл.');
+      if (RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) return url;
+      final base = baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+      return '$base${url.startsWith('/') ? '' : '/'}$url';
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw ApiException('Сервер не отвечает. Проверьте подключение к интернету.');
+    } on SocketException {
+      throw ApiException('Нет подключения к интернету.');
+    } on http.ClientException catch (e) {
+      throw ApiException('Ошибка сети: ${e.message}');
+    } on FormatException {
+      throw ApiException('Некорректный тип файла.');
+    }
+  }
+
+  // ──────────────────────────────── Админка ────────────────────────────────
+
+  Map<String, dynamic> _pagedList(Map<String, dynamic> map, String key) {
+    final items = asList(map[key]);
+    final raw = map['total'];
+    final total = raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}') ?? items.length;
+    return {key: items, 'total': total};
+  }
+
+  Map<String, dynamic> _pagedRequests(Map<String, dynamic> map) {
+    final items = asList(map['requests']);
+    final rawTotal = map['total'];
+    final total = rawTotal is num ? rawTotal.toInt() : int.tryParse('${rawTotal ?? ''}') ?? items.length;
+    final rawPages = map['pages'];
+    final pages = rawPages is num ? rawPages.toInt() : int.tryParse('${rawPages ?? ''}') ?? 0;
+    final rawPage = map['page'];
+    final page = rawPage is num ? rawPage.toInt() : int.tryParse('${rawPage ?? ''}') ?? 1;
+    return {'requests': items, 'total': total, 'pages': pages, 'page': page};
+  }
+
+  /// `GET /admin/dashboard` — сводные счётчики.
+  Future<Map<String, dynamic>> fetchAdminDashboard() async {
+    final map = asMap(await send('GET', '/admin/dashboard'));
+    return map['dashboard'] is Map ? asMap(map['dashboard']) : map;
+  }
+
+  /// `GET /admin/stats` — расширенная статистика и очереди.
+  Future<Map<String, dynamic>> fetchAdminStats() async => asMap(await send('GET', '/admin/stats'));
+
+  /// `GET /admin/users?q=&role=&limit=&offset=` — пользователи + total.
+  Future<Map<String, dynamic>> fetchAdminUsers({
+    String? q,
+    String? role,
+    bool? blocked,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final map = asMap(await send('GET', '/admin/users', query: {
+      'q': q,
+      'role': role,
+      'blocked': blocked == null ? null : (blocked ? 'true' : 'false'),
+      'limit': limit,
+      'offset': offset,
+    }));
+    return _pagedList(map, 'users');
+  }
+
+  /// `PATCH /admin/users/:id` — роль / блокировка / подтверждения.
+  Future<Map<String, dynamic>> updateAdminUser(String id, Map<String, dynamic> payload) async {
+    final map = asMap(await send('PATCH', '/admin/users/${Uri.encodeComponent(id)}', body: payload));
+    return map['user'] is Map ? asMap(map['user']) : map;
+  }
+
+  /// `POST /admin/users/:id/block` — заблокировать/разблокировать.
+  Future<Map<String, dynamic>> blockAdminUser(String id, bool blocked) async {
+    final map = asMap(await send('POST', '/admin/users/${Uri.encodeComponent(id)}/block', body: {'blocked': blocked}));
+    return map['user'] is Map ? asMap(map['user']) : map;
+  }
+
+  /// `GET /admin/listings?status=&q=&limit=&offset=` — все объявления и товары шопов.
+  Future<Map<String, dynamic>> fetchAdminListings({
+    String? status,
+    String? q,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final map = asMap(await send('GET', '/admin/listings', query: {
+      'status': status,
+      'q': q,
+      'limit': limit,
+      'offset': offset,
+    }));
+    return _pagedList(map, 'listings');
+  }
+
+  /// `PATCH /admin/listings/:id` — смена статуса (для rejected нужна причина).
+  Future<Map<String, dynamic>> updateAdminListing(String id, {required String status, String? reason}) async {
+    final map = asMap(await send('PATCH', '/admin/listings/${Uri.encodeComponent(id)}', body: {
+      'status': status,
+      if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+    }));
+    return map['listing'] is Map ? asMap(map['listing']) : map;
+  }
+
+  Future<void> deleteAdminListing(String id) async {
+    await send('DELETE', '/admin/listings/${Uri.encodeComponent(id)}');
+  }
+
+  Future<Map<String, dynamic>> featureAdminListing(String id) async {
+    final map = asMap(await send('POST', '/admin/listings/${Uri.encodeComponent(id)}/feature', body: const {}));
+    return map['listing'] is Map ? asMap(map['listing']) : map;
+  }
+
+  /// `GET /admin/companies?status=&q=&limit=&offset=` — компании + total.
+  Future<Map<String, dynamic>> fetchAdminCompanies({
+    String? status,
+    String? q,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final map = asMap(await send('GET', '/admin/companies', query: {
+      'status': status,
+      'q': q,
+      'limit': limit,
+      'offset': offset,
+    }));
+    return _pagedList(map, 'companies');
+  }
+
+  /// `GET /admin/companies/pending` — компании на модерации.
+  Future<List<Map<String, dynamic>>> fetchAdminPendingCompanies() async {
+    final map = asMap(await send('GET', '/admin/companies/pending'));
+    return asList(map['companies']);
+  }
+
+  /// `PATCH /admin/companies/:id` — модерация/реквизиты компании.
+  Future<Map<String, dynamic>> updateAdminCompany(String id, Map<String, dynamic> payload) async {
+    final map = asMap(await send('PATCH', '/admin/companies/${Uri.encodeComponent(id)}', body: payload));
+    return map['company'] is Map ? asMap(map['company']) : map;
+  }
+
+  Future<void> deleteAdminCompany(String id) async {
+    await send('DELETE', '/admin/companies/${Uri.encodeComponent(id)}');
+  }
+
+  // Верификация компаний
+  Future<Map<String, dynamic>> fetchAdminVerificationPending({int page = 1, int limit = 20}) async =>
+      _pagedRequests(asMap(await send('GET', '/admin/companies/verification/pending', query: {'page': page, 'limit': limit})));
+
+  Future<Map<String, dynamic>> fetchAdminVerificationHistory({int page = 1, int limit = 20, String? status}) async =>
+      _pagedRequests(asMap(await send('GET', '/admin/companies/verification/history', query: {'page': page, 'limit': limit, 'status': status})));
+
+  Future<Map<String, dynamic>> fetchAdminVerificationDetail(String companyId) async {
+    final map = asMap(await send('GET', '/admin/companies/verification/${Uri.encodeComponent(companyId)}'));
+    return {'company': asMap(map['company']), 'requests': asList(map['requests'])};
+  }
+
+  Future<Map<String, dynamic>> approveAdminVerification(String companyId) async =>
+      asMap(await send('POST', '/admin/companies/verification/${Uri.encodeComponent(companyId)}/approve', body: const {}));
+
+  Future<Map<String, dynamic>> rejectAdminVerification(String companyId, String reason) async =>
+      asMap(await send('POST', '/admin/companies/verification/${Uri.encodeComponent(companyId)}/reject', body: {'reason': reason}));
+
+  // Домены магазинов
+  Future<Map<String, dynamic>> fetchAdminDomainsPending({int page = 1, int limit = 20, String? q}) async =>
+      _pagedRequests(asMap(await send('GET', '/admin/domains/pending', query: {'page': page, 'limit': limit, 'q': q})));
+
+  Future<Map<String, dynamic>> fetchAdminDomainsHistory({int page = 1, int limit = 20, String? status, String? q}) async =>
+      _pagedRequests(asMap(await send('GET', '/admin/domains/history', query: {'page': page, 'limit': limit, 'status': status, 'q': q})));
+
+  Future<Map<String, dynamic>> fetchAdminDomainDetail(String id) async =>
+      asMap(await send('GET', '/admin/domains/${Uri.encodeComponent(id)}'));
+
+  Future<Map<String, dynamic>> approveAdminDomain(String id) async =>
+      asMap(await send('POST', '/admin/domains/${Uri.encodeComponent(id)}/approve', body: const {}));
+
+  Future<Map<String, dynamic>> rejectAdminDomain(String id, String reason) async =>
+      asMap(await send('POST', '/admin/domains/${Uri.encodeComponent(id)}/reject', body: {'reason': reason}));
+
+  // Жалобы и отзывы
+  Future<List<Map<String, dynamic>>> fetchAdminComplaints({String? status}) async {
+    final map = asMap(await send('GET', '/admin/complaints', query: {'status': status, 'limit': 200}));
+    return asList(map['complaints']);
+  }
+
+  Future<Map<String, dynamic>> resolveAdminComplaint(String id, {required String action, String? moderatorComment}) async =>
+      asMap(await send('POST', '/admin/complaints/${Uri.encodeComponent(id)}/resolve', body: {
+        'action': action,
+        if (moderatorComment != null && moderatorComment.trim().isNotEmpty) 'moderator_comment': moderatorComment.trim(),
+      }));
+
+  Future<List<Map<String, dynamic>>> fetchAdminReviewComplaints({String? status}) async {
+    final map = asMap(await send('GET', '/admin/review-complaints', query: {'status': status, 'limit': 200}));
+    return asList(map['complaints']);
+  }
+
+  Future<Map<String, dynamic>> resolveAdminReviewComplaint(String id, {required String decision, String? moderationReason}) async =>
+      asMap(await send('POST', '/admin/review-complaints/${Uri.encodeComponent(id)}/resolve', body: {
+        'decision': decision,
+        if (moderationReason != null && moderationReason.trim().isNotEmpty) 'moderation_reason': moderationReason.trim(),
+      }));
+
+  Future<List<Map<String, dynamic>>> fetchAdminReviews({String? type, String? status, int limit = 50, int offset = 0}) async {
+    final map = asMap(await send('GET', '/admin/reviews', query: {
+      'type': type,
+      'status': status,
+      'limit': limit,
+      'offset': offset,
+    }));
+    return asList(map['reviews']);
+  }
+
+  // Поддержка (доступно админу/оператору; в приложении — админ)
+  Future<List<Map<String, dynamic>>> fetchAdminSupportTickets({String? status}) async {
+    final json = await send('GET', '/conversations/support', query: {'status': status, 'limit': 200});
+    if (json is Map && json['conversations'] is List) return asList(json['conversations']);
+    return asList(json);
+  }
+
+  Future<Map<String, dynamic>> setSupportTicketStatus(String id, String status) async {
+    final map = asMap(await send('PATCH', '/conversations/${Uri.encodeComponent(id)}/status', body: {'ticket_status': status}));
+    return map['conversation'] is Map ? asMap(map['conversation']) : map;
+  }
+
+  Future<Map<String, dynamic>> setSupportTicketPriority(String id, String priority) async {
+    final map = asMap(await send('PATCH', '/conversations/support/${Uri.encodeComponent(id)}/priority', body: {'priority': priority}));
+    return map['conversation'] is Map ? asMap(map['conversation']) : map;
+  }
+
+  // Шопсы (сторис пользователей) — админский режим include_all
+  Future<Map<String, dynamic>> fetchAdminStories({String? search, int limit = 20, int offset = 0}) async {
+    final map = asMap(await send('GET', '/stories/users', query: {
+      'include_all': 'true',
+      'search': search,
+      'limit': limit,
+      'offset': offset,
+    }));
+    final stories = asList(map['stories']);
+    final rawNext = map['next_offset'];
+    final nextOffset = rawNext is num ? rawNext.toInt() : int.tryParse('${rawNext ?? ''}') ?? (offset + stories.length);
+    return {'stories': stories, 'has_more': map['has_more'] == true, 'next_offset': nextOffset};
+  }
+
+  Future<void> deleteAdminStory(String id) async {
+    await send('DELETE', '/stories/users/${Uri.encodeComponent(id)}');
+  }
+
+  /// `POST /conversations/support` (multipart: `subject`, `body`) — создание
+  /// обращения в поддержку, как `createSupportTicket` из веб-версии.
+  Future<Map<String, dynamic>> createSupportTicket({required String subject, required String body}) async {
+    final request = http.MultipartRequest('POST', _uri('/conversations/support'));
+    request.headers.addAll({for (final e in _headers.entries) if (e.key.toLowerCase() != 'content-type') e.key: e.value});
+    request.fields['subject'] = subject;
+    request.fields['body'] = body;
+    try {
+      final streamed = await _http.send(request).timeout(const Duration(seconds: 30));
+      final res = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 30));
+      return asMap(_decode(res));
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw ApiException('Сервер не отвечает. Проверьте подключение к интернету.');
+    } on SocketException {
+      throw ApiException('Нет подключения к интернету.');
+    } on http.ClientException catch (e) {
+      throw ApiException('Ошибка сети: ${e.message}');
+    }
+  }
+
+  // ───────────────────────── Подписки на поиск ─────────────────────────
+
+  Future<List<Map<String, dynamic>>> fetchSavedSearches() async {
+    final map = asMap(await send('GET', '/saved-searches'));
+    return asList(map['searches']);
+  }
+
+  Future<Map<String, dynamic>> createSavedSearch({
+    required String title,
+    required Map<String, dynamic> params,
+    bool notify = true,
+  }) async {
+    final map = asMap(await send('POST', '/saved-searches', body: {
+      'title': title,
+      'params': params,
+      'notify': notify,
+    }));
+    return asMap(map['search']);
+  }
+
+  Future<Map<String, dynamic>> updateSavedSearch(String id, {bool? notify, String? title}) async {
+    final map = asMap(await send('PATCH', '/saved-searches/${Uri.encodeComponent(id)}', body: {
+      if (notify != null) 'notify': notify,
+      if (title != null) 'title': title,
+    }));
+    return asMap(map['search']);
+  }
+
+  Future<void> deleteSavedSearch(String id) async {
+    await send('DELETE', '/saved-searches/${Uri.encodeComponent(id)}');
+  }
+
+  // ─────────────────────────────── ИИ ───────────────────────────────
+
+  Future<Map<String, dynamic>> generateListingText({
+    required String title,
+    required String description,
+    String? categoryName,
+  }) async =>
+      asMap(await send('POST', '/ai/listing-text', body: {
+        'title': title,
+        'description': description,
+        if (categoryName != null && categoryName.isNotEmpty) 'categoryName': categoryName,
+      }));
+
+  Future<List<Map<String, dynamic>>> suggestCategory({
+    required String title,
+    required String description,
+  }) async {
+    final map = asMap(await send('POST', '/ai/suggest-category', body: {
+      'title': title,
+      'description': description,
+    }));
+    return asList(map['suggestions']);
+  }
+
+  // ──────────────────────── Удаление аккаунта ────────────────────────
+
+  Future<String?> requestAccountDeletion() async {
+    final map = asMap(await send('POST', '/profiles/me/delete-request'));
+    return map['deletion_requested_at']?.toString();
+  }
+
+  Future<void> cancelAccountDeletion() async {
+    await send('POST', '/profiles/me/delete-cancel');
+  }
+
+  // ─────────────────── История изменений объявления ───────────────────
+
+  Future<List<Map<String, dynamic>>> fetchListingChanges(String id) async {
+    final map = asMap(await send('GET', '/listings/${Uri.encodeComponent(id)}/changes'));
+    return asList(map['changes']);
+  }
+
+  // ────────────────────────── Матрица тарифов ──────────────────────────
+
+  Future<Map<String, dynamic>> fetchPackageMatrix() async =>
+      asMap(await send('GET', '/services/packages/matrix'));
+}
