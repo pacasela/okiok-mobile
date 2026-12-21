@@ -27,12 +27,13 @@ class ListingCard extends StatelessWidget {
     final hasCompany = listing.companySlug != null && listing.companySlug!.isNotEmpty;
     final price = listing.type == 'auction' && listing.price <= 0 ? formatPrice(0, listing.currency) : formatPrice(listing.price, listing.currency);
     final highlighted = listing.isHighlighted;
+    final vip = listing.isFeatured;
     // Бейдж «ВЫДЕЛЕНО» убран: выделение остаётся цветом карточки.
     final badges = <ListingBadge>[
       if (listing.badge != null) listing.badge!,
     ];
 
-    return Material(
+    final card = Material(
       // Платное «Выделение цветом» красит всю карточку, а не только бейдж.
       color: highlighted
           ? Color.alphaBlend(c.warningBg.withValues(alpha: c.isDark ? 0.45 : 0.7), c.card)
@@ -40,8 +41,12 @@ class ListingCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(OkiMetrics.cardRadius),
         side: BorderSide(
-          color: highlighted ? c.warning.withValues(alpha: 0.55) : c.outline,
-          width: highlighted ? 1.5 : 1,
+          color: vip
+              ? c.primary.withValues(alpha: 0.45)
+              : highlighted
+                  ? c.warning.withValues(alpha: 0.55)
+                  : c.outline,
+          width: (vip || highlighted) ? 1.5 : 1,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -219,6 +224,21 @@ class ListingCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+    // VIP: мягкое свечение вокруг карточки (без анимации и пульсации).
+    if (!vip) return card;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(OkiMetrics.cardRadius),
+        boxShadow: [
+          BoxShadow(
+            color: c.primary.withValues(alpha: c.isDark ? 0.35 : 0.18),
+            blurRadius: 18,
+            spreadRadius: 1,
+          ),
+        ],
+      ),
+      child: card,
     );
   }
 
