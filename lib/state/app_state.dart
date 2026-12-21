@@ -275,7 +275,8 @@ class AppState extends ChangeNotifier {
       final results = await Future.wait<dynamic>([
         api.fetchSettings(),
         api.fetchCategories(),
-        api.fetchListings(limit: 40),
+        // VIP показываются отдельной каруселью — в общей ленте не дублируем.
+        api.fetchListings(limit: 40, excludeFeatured: true),
         api.fetchFeatured(limit: 10),
         api.fetchCompanies(limit: 12),
       ]).timeout(const Duration(seconds: 14));

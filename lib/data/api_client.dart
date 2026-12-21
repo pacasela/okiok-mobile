@@ -176,6 +176,7 @@ class ApiClient {
     String? city,
     String? sort,
     bool? featured,
+    bool excludeFeatured = false,
     int page = 1,
     int limit = 24,
   }) async {
@@ -186,6 +187,7 @@ class ApiClient {
       'city': city,
       'sort': sort,
       'featured': featured == true ? 'true' : null,
+      if (excludeFeatured) 'excludeFeatured': 'true',
       'page': page,
       'limit': limit,
     });
