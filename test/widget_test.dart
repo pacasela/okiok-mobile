@@ -114,6 +114,26 @@ void main() {
     expect(state.cities, contains('Химки'));
   });
 
+  test('fetchDictItems передаёт q и parent (контракт справочников)', () async {
+    Uri? captured;
+    final api = ApiClient(
+      baseUrl: 'https://cms.example.test/api',
+      client: MockClient((request) async {
+        captured = request.url;
+        return _json({
+          'items': [
+            {'id': 'm1', 'name': 'Camry'},
+          ],
+        });
+      }),
+    );
+
+    final rows = await api.fetchDictItems('car_model', parentId: 'brand-1', search: 'Cam');
+    expect(rows.single['name'], 'Camry');
+    expect(captured?.queryParameters['q'], 'Cam');
+    expect(captured?.queryParameters['parent'], 'brand-1');
+  });
+
   test('Listing: old_price парсится из API', () {
     final withOld = Listing.fromJson({
       'id': 'l1', 'title': 'Товар', 'slug': 'tovar', 'description': 'd',

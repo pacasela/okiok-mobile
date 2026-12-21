@@ -117,6 +117,8 @@ class _CreateListingPageState extends State<CreateListingPage> {
   String? _schemaCategoryId;
   List<Map<String, dynamic>> _attributes = [];
   final Map<String, String> _attrValues = {};
+  /// Отображаемые названия выбранных элементов справочников (id -> name).
+  final Map<String, String> _attrDisplay = {};
   final Map<String, TextEditingController> _attrControllers = {};
   final Map<String, String> _attrErrors = {};
   int _step = 0;
@@ -198,6 +200,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
       _schemaLoading = true;
       _attributes = [];
       _attrValues.clear();
+      _attrDisplay.clear();
       _attrErrors.clear();
       for (final ctrl in _attrControllers.values) {
         ctrl.dispose();
@@ -1562,8 +1565,73 @@ class _CreateListingPageState extends State<CreateListingPage> {
       }
     }
 
+    final dictKey = '${a['dict'] ?? a['dict_key'] ?? ''}';
+    final dependsRaw = a['depends_on'];
+    String? parentKey;
+    if (dependsRaw is List && dependsRaw.isNotEmpty && dependsRaw.first is Map) {
+      parentKey = (dependsRaw.first as Map)['key']?.toString();
+    }
+    final parentValue = parentKey == null ? null : _attrValues[parentKey];
+
     Widget input;
-    if (type == 'select' && options.isNotEmpty) {
+    if (type == 'dictionary' && dictKey.isNotEmpty) {
+      final display = _attrDisplay[key] ?? value;
+      input = InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () async {
+          if (parentKey != null && (parentValue ?? '').isEmpty) {
+            String parentLabel = parentKey;
+            for (final x in _attributes) {
+              if ('${x['key']}' == parentKey) {
+                parentLabel = '${x['label'] ?? parentKey}';
+                break;
+              }
+            }
+            showOkiToast(context, 'Сначала выберите «$parentLabel»', error: true);
+            return;
+          }
+          final picked = await showModalBottomSheet<Map<String, dynamic>>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            backgroundColor: Colors.transparent,
+            builder: (_) => _DictionaryPickerSheet(
+              dictKey: dictKey,
+              parentId: parentValue,
+              title: label,
+            ),
+          );
+          if (picked == null || !mounted) return;
+          setState(() {
+            _attrValues[key] = '${picked['id'] ?? ''}';
+            _attrDisplay[key] = '${picked['name'] ?? ''}';
+            _attrErrors.remove(key);
+            // Дочерние справочники (модель от марки) больше не валидны.
+            for (final dep in _attributes) {
+              final rules = dep['depends_on'];
+              if (rules is List && rules.any((r) => r is Map && '${r['key']}' == key)) {
+                final depKey = '${dep['key'] ?? ''}';
+                _attrValues.remove(depKey);
+                _attrDisplay.remove(depKey);
+                _attrErrors.remove(depKey);
+              }
+            }
+          });
+        },
+        child: InputDecorator(
+          decoration: InputDecoration(
+            hintText: placeholder ?? 'Выберите значение',
+            suffixIcon: Icon(Icons.unfold_more_rounded, size: 18, color: c.muted),
+          ),
+          child: Text(
+            display.isEmpty ? 'Не выбрано' : display,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 14, color: display.isEmpty ? c.muted : c.text),
+          ),
+        ),
+      );
+    } else if (type == 'select' && options.isNotEmpty) {
       final withEmpty = <(String, String)>[('', 'Не выбрано'), ...options];
       input = _dropdown(
         c: c,
@@ -2308,6 +2376,144 @@ class _PhotoTile extends StatelessWidget {
           width: 25,
           height: 25,
           child: Icon(icon, size: 14, color: Colors.white.withValues(alpha: enabled ? 1 : 0.45), semanticLabel: semantic),
+        ),
+      ),
+    );
+  }
+}
+
+/// Поиск по справочнику (марки, модели, бренды) в нижней шторке.
+class _DictionaryPickerSheet extends StatefulWidget {
+  const _DictionaryPickerSheet({required this.dictKey, required this.title, this.parentId});
+
+  final String dictKey;
+  final String title;
+  final String? parentId;
+
+  @override
+  State<_DictionaryPickerSheet> createState() => _DictionaryPickerSheetState();
+}
+
+class _DictionaryPickerSheetState extends State<_DictionaryPickerSheet> {
+  final _search = TextEditingController();
+  List<Map<String, dynamic>> _items = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await context.read<AppState>().api.fetchDictItems(
+            widget.dictKey,
+            parentId: widget.parentId,
+            limit: 200,
+          );
+      if (!mounted) return;
+      setState(() {
+        _items = rows;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = errorMessage(e);
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    final q = _search.text.trim().toLowerCase();
+    final visible = q.isEmpty
+        ? _items
+        : _items
+            .where((i) =>
+                '${i['name']}'.toLowerCase().contains(q) ||
+                '${i['code'] ?? ''}'.toLowerCase().contains(q))
+            .toList();
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 10, 16, MediaQuery.viewInsetsOf(context).bottom + 16),
+      child: Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(20)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.text),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(Icons.close_rounded, color: c.muted),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  hintText: 'Поиск',
+                  prefixIcon: Icon(Icons.search_rounded, size: 20),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Flexible(
+              child: _loading
+                  ? const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    )
+                  : _error != null
+                      ? Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Text(_error!, style: TextStyle(color: c.error)),
+                        )
+                      : visible.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Text('Ничего не найдено', style: TextStyle(color: c.muted)),
+                            )
+                          : ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: visible.length,
+                              itemBuilder: (context, i) {
+                                final item = visible[i];
+                                return ListTile(
+                                  title: Text(
+                                    '${item['name'] ?? ''}',
+                                    style: TextStyle(color: c.text),
+                                  ),
+                                  onTap: () => Navigator.of(context).pop(item),
+                                );
+                              },
+                            ),
+            ),
+          ],
         ),
       ),
     );

@@ -400,6 +400,24 @@ class ApiClient {
     return asMap(data);
   }
 
+  /// `GET /classification/dicts/:key/items` — элементы справочника
+  /// (марки авто, модели, бренды техники и т.п.).
+  Future<List<Map<String, dynamic>>> fetchDictItems(
+    String dictKey, {
+    String? search,
+    String? parentId,
+    int limit = 50,
+  }) async {
+    final json = await send('GET', '/classification/dicts/${Uri.encodeComponent(dictKey)}/items', query: {
+      // Контракт сервера: q — поиск, parent — id родительского элемента.
+      if (search != null && search.trim().isNotEmpty) 'q': search.trim(),
+      if (parentId != null && parentId.isNotEmpty) 'parent': parentId,
+      'limit': limit,
+    });
+    final map = asMap(json);
+    return map['items'] is List ? asList(map['items']) : asList(json);
+  }
+
   // ─────────────────────────────── Сообщения ───────────────────────────────
 
   Future<List<Map<String, dynamic>>> fetchConversations() async =>
