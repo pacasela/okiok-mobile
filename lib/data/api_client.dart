@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import '../core/app_config.dart';
+
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode});
   final String message;
@@ -14,11 +16,11 @@ class ApiException implements Exception {
 }
 
 /// REST-клиент OkiOk. Базовый адрес задаётся при сборке:
-/// `--dart-define=API_BASE_URL=https://okiok.ru/api` (по умолчанию он же).
+/// `--dart-define=API_BASE_URL=https://your-cms.example/api`.
 class ApiClient {
   ApiClient({http.Client? client, String? baseUrl})
       : _http = client ?? http.Client(),
-        baseUrl = (baseUrl ?? const String.fromEnvironment('API_BASE_URL', defaultValue: 'https://okiok.ru/api')).replaceAll(RegExp(r'/+$'), '');
+        baseUrl = (baseUrl ?? AppConfig.apiBaseUrl).replaceAll(RegExp(r'/+$'), '');
 
   final http.Client _http;
   final String baseUrl;
@@ -45,6 +47,12 @@ class ApiClient {
   }
 
   Future<dynamic> send(String method, String path, {Map<String, dynamic>? query, Object? body, Duration? timeout}) async {
+    if (baseUrl.isEmpty) {
+      throw ApiException(
+        'Не задан адрес API. Соберите приложение с '
+        '--dart-define=API_BASE_URL=https://your-cms.example/api',
+      );
+    }
     final uri = _uri(path, query);
     try {
       late http.Response res;

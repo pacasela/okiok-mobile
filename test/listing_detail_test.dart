@@ -27,7 +27,7 @@ const _longDescription =
     'Встреча в центре города или отправка доставкой после оформления заказа.';
 
 ApiClient _detailApi() => ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async {
         final path = request.url.path;
         if (path.endsWith('/settings')) return _json({'site_name': 'OkiOk'});
@@ -52,7 +52,7 @@ ApiClient _detailApi() => ApiClient(
               'category_slug': 'electronics',
               'city': 'Москва',
               'district': 'Хамовники',
-              'images': ['https://okiok.ru/uploads/1.jpg', 'https://okiok.ru/uploads/2.jpg'],
+              'images': ['https://cms.example.test/uploads/1.jpg', 'https://cms.example.test/uploads/2.jpg'],
               'status': 'active',
               'user_id': 'u1',
               'seller_name': 'Иван Петров',

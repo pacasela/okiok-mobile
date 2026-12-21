@@ -10,7 +10,7 @@ Android-приложение OkiOk (Flutter) для доски объявлен�
 - Пакет Dart: `okiok_mobile`
 - Application ID: `ru.okiok.mobile`
 - Платформа: Android (minSdk 24, targetSdk 36)
-- API по умолчанию: `https://okiok.ru/api`
+- API: задаётся при сборке через `--dart-define=API_BASE_URL`
 - Лицензия: MIT (`LICENSE`)
 
 ---
@@ -50,12 +50,12 @@ flutter --version
 flutter pub get
 flutter analyze
 flutter test
-flutter run
+flutter run --dart-define=API_BASE_URL="https://your-cms.example/api"
 ```
 
-По умолчанию приложение ходит на боевой `https://okiok.ru/api`.
-Никаких `.env` и секретов в приложении нет: адрес API передаётся
-параметром сборки.
+Домен не зашит в код: адрес API передаётся параметром сборки.
+Без `API_BASE_URL` приложение покажет ошибку конфигурации вместо
+запросов на неизвестный сервер. Никаких `.env` и секретов в приложении нет.
 
 ---
 
@@ -101,7 +101,6 @@ flutter build apk --release --dart-define=API_BASE_URL="https://your-cms.example
 
 | Сценарий | API_BASE_URL |
 |---|---|
-| Боевой OkiOk | `https://okiok.ru/api` (по умолчанию) |
 | Свой CMS с HTTPS | `https://your-cms.example/api` |
 | Android-эмулятор + CMS на компьютере | `http://10.0.2.2:3021/api` |
 | Телефон + CMS в локальной сети | `http://<LAN-IP>:3021/api` |

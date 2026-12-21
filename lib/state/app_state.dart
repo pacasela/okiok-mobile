@@ -18,7 +18,7 @@ class BuyServiceResult {
 
 /// Глобальное состояние приложения: тема, регион, каталог, объявления,
 /// авторизация, избранное, чаты, уведомления. Работает с реальным API OkiOk
-/// (`https://okiok.ru/api`), без демо-данных и заглушек.
+/// (адрес задаётся при сборке), без демо-данных и заглушек.
 class AppState extends ChangeNotifier {
   AppState({ApiClient? api}) : api = api ?? ApiClient();
 

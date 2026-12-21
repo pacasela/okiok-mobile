@@ -23,7 +23,7 @@ void main() {
   test('topUpWallet: 10 ₽ создаёт платёж, если API ответил 200', () async {
     final bodies = <Map<String, dynamic>>[];
     final api = ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         expect(request.url.path, '/api/payments/topup');
@@ -46,7 +46,7 @@ void main() {
   test('topUpWallet: кратковременные 502/503 (перезапуск API) повторяются прозрачно', () async {
     var attempts = 0;
     final api = ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async {
         attempts++;
         if (attempts == 1) return _nginx502();
@@ -67,7 +67,7 @@ void main() {
   test('topUpWallet: если API так и не поднялся — понятная ошибка вместо «502»', () async {
     var attempts = 0;
     final api = ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async {
         attempts++;
         return _nginx502();
@@ -86,7 +86,7 @@ void main() {
   test('topUpWallet: бизнес-ошибка 400 не повторяется', () async {
     var attempts = 0;
     final api = ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async {
         attempts++;
         return _json({'error': 'Некорректная сумма'}, 400);
@@ -104,7 +104,7 @@ void main() {
 
   test('ApiClient: 502 без JSON даёт понятное сообщение о недоступности сервера', () async {
     final api = ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async => _nginx502()),
     );
 

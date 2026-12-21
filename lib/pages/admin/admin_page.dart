@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/app_config.dart';
 import '../../core/formatters.dart';
 import '../../state/app_state.dart';
 import '../../theme/tokens.dart';
@@ -249,7 +250,7 @@ class _AdminDashboardState extends State<_AdminDashboard> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Мобильная админка okiok.ru',
+                  AppConfig.siteHost.isEmpty ? 'Мобильная админка' : 'Мобильная админка ${AppConfig.siteHost}',
                   style: TextStyle(fontSize: 12.5, color: c.muted),
                 ),
               ],
@@ -476,13 +477,13 @@ class _AdminDashboardState extends State<_AdminDashboard> {
     );
   }
 
-  static const List<({String key, String title, String subtitle, IconData icon, bool web})> _nativeSections = [
+  static final List<({String key, String title, String subtitle, IconData icon, bool web})> _nativeSections = [
     (key: 'ads', title: 'Объявления', subtitle: 'Модерация, товары магазинов', icon: Icons.sell_outlined, web: false),
     (key: 'companies-mod', title: 'Модерация компаний', subtitle: 'Новые компании на проверке', icon: Icons.fact_check_outlined, web: false),
     (key: 'verification', title: 'Проверка компаний', subtitle: 'Верификация и документы', icon: Icons.verified_outlined, web: false),
     (key: 'complaints', title: 'Жалобы', subtitle: 'Контент и отзывы', icon: Icons.flag_outlined, web: false),
     (key: 'stories', title: 'Шопсы', subtitle: 'Истории и объявления', icon: Icons.auto_awesome_motion_outlined, web: false),
-    (key: 'domains', title: 'Домены магазинов', subtitle: 'Поддомены okiok.ru', icon: Icons.language_rounded, web: false),
+    (key: 'domains', title: 'Домены магазинов', subtitle: AppConfig.rootDomain.isEmpty ? 'Поддомены магазинов' : 'Поддомены ${AppConfig.rootDomain}', icon: Icons.language_rounded, web: false),
     (key: 'users', title: 'Пользователи', subtitle: 'Роли, блокировки, подтверждения', icon: Icons.people_outline_rounded, web: false),
     (key: 'support', title: 'Поддержка', subtitle: 'Обращения и чаты', icon: Icons.support_agent_rounded, web: false),
     (key: 'reviews', title: 'Отзывы', subtitle: 'О пользователях, компаниях и товарах', icon: Icons.reviews_outlined, web: false),
@@ -570,7 +571,7 @@ class _AdminDashboardState extends State<_AdminDashboard> {
     final c = context.oki;
     return OkiSubPage(
       title: 'Админ-панель',
-      subtitle: 'okiok.ru',
+      subtitle: AppConfig.siteHost,
       actions: [
         IconButton(
           onPressed: _load,

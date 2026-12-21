@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_config.dart';
 import '../theme/tokens.dart';
 
 Uint8List? _decodeDataUri(String uri) {
@@ -27,7 +28,10 @@ class OkiImage extends StatelessWidget {
 
   static String resolveUrl(String raw) {
     if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
-    if (raw.startsWith('/')) return 'https://okiok.ru$raw';
+    if (raw.startsWith('/')) {
+      final origin = AppConfig.siteUrl;
+      return origin.isEmpty ? raw : '$origin$raw';
+    }
     return raw;
   }
 

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../core/app_config.dart';
 import '../core/formatters.dart';
 import '../data/models.dart';
 import '../state/app_state.dart';
@@ -881,7 +882,12 @@ class _SeoSlugSheetState extends State<_SeoSlugSheet> {
                       style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, letterSpacing: -0.2, color: c.text),
                     ),
                     const SizedBox(height: 2),
-                    Text('Придумайте адрес страницы на okiok.ru', style: TextStyle(fontSize: 12.5, color: c.muted)),
+                    Text(
+                      AppConfig.siteHost.isEmpty
+                          ? 'Придумайте адрес страницы'
+                          : 'Придумайте адрес страницы на ${AppConfig.siteHost}',
+                      style: TextStyle(fontSize: 12.5, color: c.muted),
+                    ),
                   ],
                 ),
               ),
@@ -903,7 +909,7 @@ class _SeoSlugSheetState extends State<_SeoSlugSheet> {
             style: TextStyle(fontSize: 15, color: c.text),
             decoration: InputDecoration(
               hintText: 'moy-magazin',
-              prefixText: 'okiok.ru/',
+              prefixText: AppConfig.siteHost.isEmpty ? null : '${AppConfig.siteHost}/',
               prefixStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.muted),
               errorText: _error,
               prefixIcon: const Icon(Icons.alternate_email_rounded, size: 19),

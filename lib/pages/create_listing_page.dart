@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../core/app_config.dart';
 import '../core/image_upload.dart';
 import '../data/api_client.dart';
 import '../data/models.dart';
@@ -63,8 +64,12 @@ bool _isValidVideoUrl(String raw) {
   final host = uri.host.toLowerCase();
   // uploadFile() возвращает абсолютный URL нашего сервера (/uploads/...mp4) —
   // это то же загруженное видео, разрешаем наравне с относительным путём.
-  final apiHost = Uri.tryParse(const String.fromEnvironment('API_BASE_URL', defaultValue: 'https://okiok.ru/api'))?.host.toLowerCase();
-  if ((host == 'okiok.ru' || host == 'www.okiok.ru' || (apiHost != null && host == apiHost)) && _uploadsVideoPath.hasMatch(uri.path)) {
+  final apiHost = AppConfig.apiUri?.host.toLowerCase();
+  final siteHost = AppConfig.siteHost;
+  final ownHost =
+      (siteHost.isNotEmpty && (host == siteHost || host == 'www.$siteHost')) ||
+      (apiHost != null && apiHost.isNotEmpty && host == apiHost);
+  if (ownHost && _uploadsVideoPath.hasMatch(uri.path)) {
     return true;
   }
   if (_videoHosts.contains(host)) return true;

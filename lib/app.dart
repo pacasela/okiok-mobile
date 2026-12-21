@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_rustore_update/flutter_rustore_update.dart';
 import 'package:provider/provider.dart';
 
+import 'core/app_config.dart';
 import 'data/models.dart';
 import 'core/push.dart';
 import 'core/rustore_review.dart';
@@ -857,7 +858,7 @@ class _OkiFullScreenLoaderState extends State<OkiFullScreenLoader> with TickerPr
               child: SafeArea(
                 top: false,
                 child: Text(
-                  'okiok.ru',
+                  AppConfig.siteHost.isEmpty ? 'OkiOk' : AppConfig.siteHost,
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 11.5, letterSpacing: 0.4, color: Colors.white.withValues(alpha: 0.28)),
                 ),

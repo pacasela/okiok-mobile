@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/app_config.dart';
 import '../core/formatters.dart';
 import '../data/models.dart';
 import '../state/app_state.dart';
@@ -330,7 +331,9 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
   void _share() {
     final l = _listing;
     if (l == null) return;
-    final url = 'https://okiok.ru/product/${l.slug}';
+    final path = '/product/${l.slug}';
+    final absolute = AppConfig.absolute(path);
+    final url = absolute.isEmpty ? path : absolute;
     Clipboard.setData(ClipboardData(text: url));
     showOkiToast(context, 'Ссылка скопирована');
   }

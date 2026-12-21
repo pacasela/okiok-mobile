@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/app_config.dart';
 import '../../core/formatters.dart';
 import '../../data/api_client.dart';
 import '../../state/app_state.dart';
@@ -114,7 +115,7 @@ class _AdminDomainsPageState extends State<AdminDomainsPage> {
 
   String _domain(Map<String, dynamic> r) {
     final sub = nonEmpty(r['subdomain']) ?? nonEmpty(r['name']) ?? '';
-    return sub.isEmpty ? 'Поддомен' : '$sub.okiok.ru';
+    return sub.isEmpty ? 'Поддомен' : AppConfig.shopDomain(sub);
   }
 
   String _mode(dynamic mode) => '${mode ?? ''}' == 'buy' ? 'Покупка' : 'Аренда';
@@ -148,7 +149,7 @@ class _AdminDomainsPageState extends State<AdminDomainsPage> {
     final c = context.oki;
     final status = '${request['status'] ?? item['status'] ?? ''}';
     final subdomain = nonEmpty(request['subdomain']) ?? nonEmpty(item['subdomain']) ?? '';
-    final title = subdomain.isEmpty ? 'Заявка на поддомен' : '$subdomain.okiok.ru';
+    final title = subdomain.isEmpty ? 'Заявка на поддомен' : AppConfig.shopDomain(subdomain);
     final rejectReason = nonEmpty(request['reject_reason']);
     final orderPrice = request['order_price'] ?? order['price'];
 
@@ -164,7 +165,7 @@ class _AdminDomainsPageState extends State<AdminDomainsPage> {
             AdminStatusPill(status: status),
             OkiPill(label: _mode(request['mode']), background: c.container, foreground: c.text),
             if (nonEmpty(domain['subdomain']) != null)
-              OkiPill(label: 'Активен: ${domain['subdomain']}.okiok.ru', background: c.successBg, foreground: c.success),
+              OkiPill(label: 'Активен: ${AppConfig.shopDomain('${domain['subdomain'] ?? ''}')}', background: c.successBg, foreground: c.success),
           ],
         ),
         const SizedBox(height: 14),
@@ -366,7 +367,9 @@ class _AdminDomainsPageState extends State<AdminDomainsPage> {
     final c = context.oki;
     return OkiSubPage(
       title: 'Домены магазинов',
-      subtitle: _total > 0 ? 'Заявок: $_total' : 'Поддомены okiok.ru',
+      subtitle: _total > 0
+          ? 'Заявок: $_total'
+          : (AppConfig.rootDomain.isEmpty ? 'Поддомены магазинов' : 'Поддомены ${AppConfig.rootDomain}'),
       actions: [
         IconButton(
           onPressed: _load,

@@ -8,8 +8,8 @@ class StaticDoc {
 
 const Map<String, StaticDoc> staticDocs = {
   '/contacts': StaticDoc('Контакты', [
-    MapEntry('Служба поддержки', 'Электронная почта: support@okiok.ru\nТелефон: +7 (800) 000-00-00\nЕжедневно с 9:00 до 21:00 (МСК).'),
-    MapEntry('Для прессы и партнёров', 'По вопросам сотрудничества и рекламы: partners@okiok.ru'),
+    MapEntry('Служба поддержки', 'Электронная почта: support@example.com\nТелефон: +7 (800) 000-00-00\nЕжедневно с 9:00 до 21:00 (МСК).'),
+    MapEntry('Для прессы и партнёров', 'По вопросам сотрудничества и рекламы: partners@example.com'),
     MapEntry('Реквизиты', 'OkiOk — доска объявлений. Сервис работает по правилам РФ.'),
   ]),
   '/offer': StaticDoc('Публичная оферта', [

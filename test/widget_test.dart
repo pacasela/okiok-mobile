@@ -24,7 +24,7 @@ http.Response _json(Object body) => http.Response.bytes(
 /// [detailStatus] — ответ на `GET /listings/:slug`, [buyResponse] — ответ
 /// `POST /services/buy`.
 ApiClient onlineApi({int detailStatus = 404, Map<String, dynamic>? buyResponse}) => ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async {
         final path = request.url.path;
         if (path.endsWith('/services/buy')) {
@@ -81,7 +81,7 @@ ApiClient onlineApi({int detailStatus = 404, Map<String, dynamic>? buyResponse})
 
 /// API, который всегда отвечает ошибкой — заглушек быть не должно.
 ApiClient offlineApi() => ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async => http.Response('{"message":"offline"}', 503)),
     );
 
@@ -165,7 +165,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     var includeListing = true;
     final api = ApiClient(
-      baseUrl: 'https://okiok.ru/api',
+      baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async {
         final path = request.url.path;
         if (path.endsWith('/settings')) return _json({});
@@ -305,7 +305,7 @@ void main() {
     });
 
     test('абсолютная ссылка превращается в путь', () {
-      expect(resolvePushLink('https://okiok.ru/admin/complaints?id=1', ''), '/admin/complaints?id=1');
+      expect(resolvePushLink('https://cms.example.test/admin/complaints?id=1', ''), '/admin/complaints?id=1');
     });
 
     test('профиль и вступление в компанию', () {

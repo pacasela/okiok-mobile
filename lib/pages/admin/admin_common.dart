@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/app_config.dart';
 import '../../core/formatters.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
@@ -8,7 +9,14 @@ import '../../widgets/common.dart';
 /// Открывает раздел полной веб-админки в браузере.
 Future<void> openAdminWeb(BuildContext context, String section) async {
   final clean = section.trim().isEmpty ? 'dashboard' : section.trim();
-  final url = Uri.parse('https://okiok.ru/admin/$clean');
+  final base = AppConfig.siteUrl;
+  if (base.isEmpty) {
+    if (context.mounted) {
+      showOkiToast(context, 'Не задан публичный адрес сайта (--dart-define=SITE_URL)', error: true);
+    }
+    return;
+  }
+  final url = Uri.parse('$base/admin/$clean');
   try {
     final ok = await launchUrl(url, mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {

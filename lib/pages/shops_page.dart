@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/app_config.dart';
 import '../core/formatters.dart';
 import '../data/models.dart';
 import '../state/app_state.dart';
@@ -418,7 +419,9 @@ class _ShopsViewerState extends State<_ShopsViewer> {
   }
 
   void _share(ShopFeedItem item) {
-    Clipboard.setData(ClipboardData(text: 'https://okiok.ru/shops?story=${item.id}'));
+    final path = '/shops?story=${item.id}';
+    final absolute = AppConfig.absolute(path);
+    Clipboard.setData(ClipboardData(text: absolute.isEmpty ? path : absolute));
     showOkiToast(context, 'Ссылка на шопс скопирована');
   }
 
