@@ -27,11 +27,9 @@ class ListingCard extends StatelessWidget {
     final hasCompany = listing.companySlug != null && listing.companySlug!.isNotEmpty;
     final price = listing.type == 'auction' && listing.price <= 0 ? formatPrice(0, listing.currency) : formatPrice(listing.price, listing.currency);
     final highlighted = listing.isHighlighted;
-    // Все активные бейджи: раньше показывался только первый, и платное
-    // «Выделение» терялось за «СРОЧНО»/VIP.
+    // Бейдж «ВЫДЕЛЕНО» убран: выделение остаётся цветом карточки.
     final badges = <ListingBadge>[
       if (listing.badge != null) listing.badge!,
-      if (highlighted && listing.badge != ListingBadge.highlighted) ListingBadge.highlighted,
     ];
 
     return Material(
@@ -287,10 +285,6 @@ class _CardBadge extends StatelessWidget {
       case ListingBadge.vip:
         bg = c.primaryContainer;
         fg = c.onContainer;
-        break;
-      case ListingBadge.highlighted:
-        bg = c.warningBg;
-        fg = c.warning;
         break;
       case ListingBadge.fresh:
         bg = c.successBg;

@@ -46,14 +46,15 @@ Widget _wrap(Widget child) => ChangeNotifierProvider<AppState>.value(
     );
 
 void main() {
-  testWidgets('ListingCard: все бейджи видны, «ВЫДЕЛЕНО» не теряется за «СРОЧНО»', (tester) async {
+  testWidgets('ListingCard: выделение цветом без бейджа «ВЫДЕЛЕНО»', (tester) async {
     await tester.pumpWidget(_wrap(SizedBox(
       width: 200,
       child: ListingCard(listing: _listing(isUrgent: true, isHighlighted: true)),
     )));
 
     expect(find.text('СРОЧНО'), findsOneWidget);
-    expect(find.text('ВЫДЕЛЕНО'), findsOneWidget);
+    // Платное выделение остаётся цветом карточки, но текстового бейджа нет.
+    expect(find.text('ВЫДЕЛЕНО'), findsNothing);
     // Бейдж «Частное» убран, у частного объявления его быть не должно.
     expect(find.text('Частное'), findsNothing);
   });

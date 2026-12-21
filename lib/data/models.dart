@@ -153,7 +153,6 @@ class Listing {
     if (type == 'auction') return ListingBadge.auction;
     if (isUrgent || status == 'boosted') return ListingBadge.urgent;
     if (isFeatured) return ListingBadge.vip;
-    if (isHighlighted) return ListingBadge.highlighted;
     if (_isRecent) return ListingBadge.fresh;
     if (price <= 0) return ListingBadge.trade;
     return null;
@@ -264,7 +263,7 @@ double? _optionalDouble(dynamic v) {
   return d.isFinite ? d : null;
 }
 
-enum ListingBadge { urgent, fresh, trade, vip, auction, highlighted }
+enum ListingBadge { urgent, fresh, trade, vip, auction }
 
 extension ListingBadgeX on ListingBadge {
   String get label {
@@ -279,8 +278,6 @@ extension ListingBadgeX on ListingBadge {
         return 'VIP';
       case ListingBadge.auction:
         return 'АУКЦИОН';
-      case ListingBadge.highlighted:
-        return 'ВЫДЕЛЕНО';
     }
   }
 }

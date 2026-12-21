@@ -1022,7 +1022,6 @@ class _DashboardPageState extends State<DashboardPage> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         OkiPill(label: getStatusLabel(l.status), background: statusColor.$2, foreground: statusColor.$1, fontSize: 10),
-                        if (l.isHighlighted) OkiPill(label: 'Выделено', background: c.primaryContainer, foreground: c.onContainer, fontSize: 10),
                         if (l.isFeatured) OkiPill(label: 'VIP', background: c.primaryContainer, foreground: c.onContainer, fontSize: 10),
                         Row(
                           mainAxisSize: MainAxisSize.min,

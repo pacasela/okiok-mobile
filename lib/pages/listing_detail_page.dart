@@ -616,9 +616,6 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
     if (l.isUrgent || l.status == 'boosted') {
       badges.add(_TagChip(label: 'СРОЧНО', fg: c.warning, bg: c.warningBg));
     }
-    if (l.isHighlighted) {
-      badges.add(_TagChip(label: 'ВЫДЕЛЕНО', fg: c.onContainer, bg: c.primaryContainer));
-    }
     if (l.allowTrade || l.price <= 0) {
       badges.add(_TagChip(label: 'ТОРГ', fg: c.text, bg: c.card));
     }
