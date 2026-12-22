@@ -230,9 +230,19 @@ class ListingCard extends StatelessWidget {
           BoxShadow(
             // У выделенных карточка янтарная — и тень в тон, а не синяя.
             color: (highlighted ? c.warning : c.primary)
-                .withValues(alpha: c.isDark ? 0.28 : 0.12),
-            blurRadius: 16,
+                .withValues(alpha: c.isDark ? 0.34 : 0.22),
+            blurRadius: 18,
+            spreadRadius: -2,
+            offset: const Offset(0, 8),
           ),
+          if (!c.isDark)
+            BoxShadow(
+              // Нейтральная тень для глубины: на светлом фоне цветная
+              // «светится» хуже, чем выглядит объёмная тень.
+              color: Colors.black.withValues(alpha: 0.06),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
         ],
       ),
       child: card,
