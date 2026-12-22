@@ -496,22 +496,18 @@ class _ThemeOption extends StatelessWidget {
     final desc = switch (variant) {
       ThemeVariant.light => 'Светлая тема OkiOk',
       ThemeVariant.graphite => 'Тёмная тема · графит',
-      ThemeVariant.slate => 'Тёмная тема · сланец',
     };
     final swatchBg = switch (variant) {
       ThemeVariant.light => const Color(0xFFF9F9FF),
       ThemeVariant.graphite => const Color(0xFF14161A),
-      ThemeVariant.slate => const Color(0xFF1A222D),
     };
     final bar1 = switch (variant) {
       ThemeVariant.light => const Color(0xFFD6E3FF),
       ThemeVariant.graphite => const Color(0xFF2C3D56),
-      ThemeVariant.slate => const Color(0xFF354C66),
     };
     final bar2 = switch (variant) {
       ThemeVariant.light => const Color(0xFF415F91),
       ThemeVariant.graphite => const Color(0xFFB3CCF5),
-      ThemeVariant.slate => const Color(0xFFB8D5F5),
     };
     return Material(
       color: selected ? c.primaryContainer : c.low,

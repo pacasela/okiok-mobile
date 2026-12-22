@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Варианты темы сайта OkiOk (src/index.css: light / graphite / slate).
-enum ThemeVariant { light, graphite, slate }
+/// Варианты темы сайта OkiOk (src/index.css: light / graphite).
+/// Тема «сланец» (slate) удалена вместе с веб-версией.
+enum ThemeVariant { light, graphite }
 
 extension ThemeVariantX on ThemeVariant {
   String get id => name;
@@ -12,8 +13,6 @@ extension ThemeVariantX on ThemeVariant {
         return 'Светлая';
       case ThemeVariant.graphite:
         return 'Графит';
-      case ThemeVariant.slate:
-        return 'Сланец';
     }
   }
 
@@ -23,9 +22,8 @@ extension ThemeVariantX on ThemeVariant {
       case 'gold':
       case 'dark':
         return ThemeVariant.graphite;
-      case 'slate':
-        return ThemeVariant.slate;
       default:
+        // Старое сохранённое значение 'slate' автоматически станет светлой.
         return ThemeVariant.light;
     }
   }
@@ -166,8 +164,6 @@ class OkiColors extends ThemeExtension<OkiColors> {
         return light;
       case ThemeVariant.graphite:
         return graphite;
-      case ThemeVariant.slate:
-        return slate;
     }
   }
 
