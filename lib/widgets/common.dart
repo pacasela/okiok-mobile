@@ -451,13 +451,17 @@ class OkiLabeledField extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text.rich(
-              TextSpan(
-                text: label,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text),
-                children: [
-                  if (optional) TextSpan(text: '  необязательно', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w400, color: c.muted)),
-                ],
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  text: label,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text),
+                  children: [
+                    if (optional) TextSpan(text: '  необязательно', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w400, color: c.muted)),
+                  ],
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ],

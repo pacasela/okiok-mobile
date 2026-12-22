@@ -922,7 +922,7 @@ class AppState extends ChangeNotifier {
     final existing = conversations.where((c) => c.listingId == listing.id).toList();
     if (existing.isNotEmpty) return existing.first.id;
     if (!isAuthed) throw ApiException('Войдите, чтобы написать продавцу');
-    final remoteId = await api.findOrCreateConversation(listingId: listing.id);
+    final remoteId = await api.findOrCreateConversation(listingId: listing.id, sellerId: listing.userId);
     if (remoteId == null) throw ApiException('Не удалось создать диалог. Попробуйте ещё раз.');
     final rows = await api.fetchConversations();
     conversations = rows.map(Conversation.fromJson).toList();

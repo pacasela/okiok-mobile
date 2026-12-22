@@ -11,6 +11,8 @@ import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
+import '../widgets/company_posts_panel.dart';
+import '../widgets/company_story_composer.dart';
 
 /// Раздел кабинета компании: ключ, подпись и иконка.
 class CompanyWorkspaceSection {
@@ -25,9 +27,10 @@ class CompanyWorkspaceSection {
 /// `DashboardPage.tsx`: обзор, витрина, отзывы, шопсы, активность,
 /// аналитика, сотрудники, продвижение и уведомления.
 ///
-/// Разделы, которым нужен сложный веб-редактор (верификация с документами,
-/// филиалы, пункты выдачи, создание постов/шопсов), не имитируются: для них
-/// показывается карточка «Доступно в веб-версии» со ссылкой на сайт.
+/// Шопсы и посты создаются прямо здесь (реальные маршруты API). Разделы,
+/// которым нужен сложный веб-редактор (верификация с документами, филиалы,
+/// пункты выдачи), не имитируются: для них показывается карточка
+/// «Доступно в веб-версии» со ссылкой на сайт.
 class CompanyWorkspacePage extends StatefulWidget {
   const CompanyWorkspacePage({super.key, this.initialSection = 'overview'});
 
@@ -65,6 +68,7 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
   List<Map<String, dynamic>> _serviceOrders = const [];
   List<Map<String, dynamic>> _activity = const [];
   List<Map<String, dynamic>> _stories = const [];
+  Map<String, dynamic>? _storyQuota;
   List<Map<String, dynamic>> _shopProducts = const [];
   List<Map<String, dynamic>> _shopCategories = const [];
   int _shopProductsTotal = 0;
@@ -149,6 +153,8 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
         const CompanyWorkspaceSection('reviews', 'Отзывы', Icons.rate_review_outlined),
       if (_canManageStories)
         const CompanyWorkspaceSection('stories', 'Шопсы', Icons.play_circle_outline_rounded),
+      if (_canManageStories)
+        const CompanyWorkspaceSection('posts', 'Посты', Icons.article_outlined),
       const CompanyWorkspaceSection('activity', 'Активность', Icons.timeline_rounded),
       const CompanyWorkspaceSection('analytics', 'Аналитика', Icons.insights_outlined),
       if (owner) const CompanyWorkspaceSection('members', 'Сотрудники', Icons.group_outlined),
@@ -182,6 +188,7 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
       _serviceOrders = const [];
       _activity = const [];
       _stories = const [];
+      _storyQuota = null;
       _shopProducts = const [];
       _shopCategories = const [];
       _shopProductsTotal = 0;
@@ -266,8 +273,15 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
 
       case 'stories':
         final stories = await api.fetchCompanyStories(company.id);
+        Map<String, dynamic>? quota;
+        try {
+          quota = await api.fetchStoryQuota();
+        } catch (_) {
+          // Квота не критична для списка шопсов.
+        }
         if (!_alive(generation)) return;
         _stories = stories;
+        _storyQuota = quota;
         break;
 
       case 'activity':
@@ -667,6 +681,8 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
         return _reviewsSection(c);
       case 'stories':
         return _storiesSection(c);
+      case 'posts':
+        return CompanyPostsPanel(companyId: _company?.id ?? '', canManage: _canManageStories);
       case 'activity':
         return _activitySection(c);
       case 'analytics':
@@ -1510,19 +1526,96 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
     _ensureLoaded('stories');
     if (_isBusy('stories') && _stories.isEmpty) return _sectionLoading(c, 'Загружаем шопсы…');
     if (_errorOf('stories') != null) return _sectionError(c, 'stories');
+    final quota = _storyQuota;
+    final freeRemaining = quota == null ? null : _intOf(quota['free_remaining']);
+    final freeLimit = quota == null ? null : _intOf(quota['free_limit']);
+    final price = quota == null ? 100 : _intOf(quota['price']);
     return _stack([
-      _heading(c, 'Шопсы магазина', hint: 'Короткие видео с привязкой к товару.'),
+      _heading(
+        c,
+        'Шопсы магазина',
+        hint: 'Короткие видео с привязкой к товару.',
+        trailing: FilledButton.icon(
+          key: const ValueKey('cw-new-story'),
+          onPressed: _canManageStories ? _openStoryComposer : null,
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 11)),
+          icon: const Icon(Icons.add_rounded, size: 16),
+          label: const Text('Новый', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+        ),
+      ),
+      if (freeRemaining != null && freeLimit != null)
+        Text(
+          freeRemaining > 0
+              ? 'Бесплатных шопсов в этом месяце: $freeRemaining из $freeLimit.'
+              : 'Бесплатные шопсы закончились — $price ₽ за публикацию.',
+          style: TextStyle(fontSize: 12, height: 1.45, color: c.muted),
+        ),
       if (_stories.isEmpty)
-        OkiEmptyState(icon: Icons.video_library_outlined, title: 'Шопсов пока нет', message: 'Активные шопсы магазина появятся здесь.')
+        OkiEmptyState(icon: Icons.video_library_outlined, title: 'Шопсов пока нет', message: 'Опубликуйте первое короткое видео с товаром.')
       else
         for (final story in _stories) _storyCard(c, story),
-      _webOnlyCard(
-        c,
-        title: 'Создание и редактирование шопсов',
-        description: 'Загрузка видео, привязка к товару и публикация шопсов выполняются в веб-кабинете компании.',
-        path: '/dashboard/company',
-      ),
     ]);
+  }
+
+  Future<void> _openStoryComposer() async {
+    final company = _company;
+    if (company == null) return;
+    final result = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => CompanyStoryComposer(
+        companyId: company.id,
+        city: company.city.isNotEmpty ? company.city : context.read<AppState>().city,
+        quota: _storyQuota,
+      ),
+    );
+    if (result == null || !mounted) return;
+    final story = result['story'];
+    if (story is Map) {
+      setState(() => _stories = [Map<String, dynamic>.from(story), ..._stories]);
+    }
+    final charged = _intOf(result['charged']);
+    final remaining = result['free_remaining'];
+    showOkiToast(
+      context,
+      charged > 0
+          ? 'Шопс добавлен. Списано ${formatPrice(charged.toDouble())}'
+          : 'Шопс добавлен бесплатно${remaining != null ? '. Осталось $remaining' : ''}',
+    );
+  }
+
+  Future<void> _deleteCompanyStory(Map<String, dynamic> story) async {
+    final id = '${story['id'] ?? ''}';
+    if (id.isEmpty) return;
+    final c = context.oki;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
+        title: Text('Удалить шопс?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.text)),
+        content: Text('Шопс будет удалён навсегда.', style: TextStyle(fontSize: 13.5, color: c.muted)),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Отмена')),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: c.error, foregroundColor: Colors.white),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await context.read<AppState>().api.deleteCompanyStory(id);
+      if (!mounted) return;
+      setState(() => _stories = _stories.where((s) => '${s['id']}' != id).toList());
+      showOkiToast(context, 'Шопс удалён');
+    } catch (e) {
+      if (!mounted) return;
+      showOkiToast(context, errorMessage(e), error: true);
+    }
   }
 
   Widget _storyCard(OkiColors c, Map<String, dynamic> story) {
@@ -1532,7 +1625,10 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
     final expires = story['expires_at'];
     final outOfStock = story['is_out_of_stock'] == true;
     final hasListing = nonEmpty(story['listing_id']) != null;
-    final image = nonEmpty(story['cover_image']) ?? nonEmpty(story['media_url']);
+    // Шопс — видео: превью берём только из обложки, иначе OkiImage пытался
+    // бы декодировать mp4 как картинку.
+    final image = nonEmpty(story['cover_image']);
+    final isVideo = '${story['media_type'] ?? 'video'}' == 'video';
     return OkiCard(
       padding: const EdgeInsets.all(12),
       radius: 15,
@@ -1563,12 +1659,21 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
                       children: [
                         Text('$views просмотров', style: TextStyle(fontSize: 11, color: c.muted)),
                         if (expires != null) Text('до ${formatDate(expires)}', style: TextStyle(fontSize: 11, color: c.muted)),
+                        if (isVideo) OkiPill(label: 'Видео', icon: Icons.play_arrow_rounded, background: c.low, foreground: c.muted),
                         if (outOfStock) OkiPill(label: 'Нет в наличии', background: c.errorBg, foreground: c.error),
                       ],
                     ),
                   ],
                 ),
               ),
+              if (_canManageStories && id.isNotEmpty)
+                IconButton(
+                  key: ValueKey('cw-story-delete-$id'),
+                  onPressed: () => _deleteCompanyStory(story),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Удалить шопс',
+                  icon: Icon(Icons.delete_outline_rounded, size: 18, color: c.muted),
+                ),
             ],
           ),
           if (_canManageStories && id.isNotEmpty) ...[

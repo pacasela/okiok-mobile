@@ -40,6 +40,9 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
   bool _reviewsLoaded = false;
   bool _reviewsLoading = false;
   List<Map<String, dynamic>> _reviews = [];
+  String _extrasFor = '';
+  List<Map<String, dynamic>> _stories = const [];
+  List<Map<String, dynamic>> _posts = const [];
 
   @override
   void dispose() {
@@ -66,6 +69,31 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
       if (!mounted) return;
       setState(() => _reviewsLoading = false);
     }
+  }
+
+  /// Шопсы и посты витрины (`GET /companies/:id/stories|posts`).
+  /// Ошибки не ломают страницу: просто не показываем секцию.
+  void _ensureExtras(Company company) {
+    if (_extrasFor == company.id) return;
+    _extrasFor = company.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final api = context.read<AppState>().api;
+      try {
+        final stories = await api.fetchCompanyStories(company.id);
+        if (!mounted) return;
+        setState(() => _stories = stories);
+      } catch (_) {
+        // Шопсы необязательны для витрины.
+      }
+      try {
+        final posts = await api.fetchCompanyPosts(company.id);
+        if (!mounted) return;
+        setState(() => _posts = posts);
+      } catch (_) {
+        // Посты необязательны для витрины.
+      }
+    });
   }
 
   void _requireAuth() {
@@ -132,6 +160,7 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
       );
     }
 
+    _ensureExtras(company);
     final listings = state.listingsOfCompany(company.id);
     final userId = state.user?.id;
     final isOwner = userId != null && company.userId == userId;
@@ -239,6 +268,18 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
               ),
             ],
           ),
+          if (_stories.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 86,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _stories.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, i) => _storyThumb(c, _stories[i]),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           // Табы
           SizedBox(
@@ -410,6 +451,47 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Кружок-шопс из ленты магазина: открывает `/shops?story=<id>`.
+  Widget _storyThumb(OkiColors c, Map<String, dynamic> story) {
+    final id = '${story['id'] ?? ''}';
+    final caption = nonEmpty(story['caption']) ?? 'Шопс';
+    final cover = nonEmpty(story['cover_image']);
+    return SizedBox(
+      width: 68,
+      child: InkWell(
+        onTap: id.isEmpty ? null : () => Navigator.of(context).pushNamed('/shops', arguments: {'story': id}),
+        borderRadius: BorderRadius.circular(14),
+        child: Column(
+          children: [
+            Container(
+              width: 58,
+              height: 58,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(colors: [c.primary, c.warning]),
+              ),
+              child: Container(
+                decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
+                padding: const EdgeInsets.all(2),
+                child: ClipOval(
+                  child: cover == null
+                      ? ColoredBox(
+                          color: c.low,
+                          child: Icon(Icons.play_circle_outline_rounded, size: 22, color: c.muted),
+                        )
+                      : OkiImage(url: cover, fallbackColor: c.low, icon: Icons.play_circle_outline_rounded, iconSize: 20),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(caption, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, color: c.muted)),
           ],
         ),
       ),
@@ -903,7 +985,79 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
           ],
         ),
       ),
+      if (_posts.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        OkiCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Публикации', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3, color: c.text)),
+              const SizedBox(height: 6),
+              for (var i = 0; i < _posts.length; i++) ...[
+                if (i > 0) Divider(height: 18, color: c.outline.withValues(alpha: 0.5)),
+                _postRow(c, _posts[i]),
+              ],
+            ],
+          ),
+        ),
+      ],
     ];
+  }
+
+  Widget _postRow(OkiColors c, Map<String, dynamic> post) {
+    final media = post['media_urls'];
+    final image = media is List && media.isNotEmpty ? '${media.first}' : null;
+    final pinned = post['is_pinned'] == true;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (image != null) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(width: 52, height: 52, child: OkiImage(url: image, fallbackColor: c.low, icon: Icons.image_outlined, iconSize: 18)),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (pinned) ...[Icon(Icons.push_pin_rounded, size: 13, color: c.warning), const SizedBox(width: 4)],
+                  Expanded(
+                    child: Text(
+                      '${post['title'] ?? 'Пост'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${post['content'] ?? ''}',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, height: 1.4, color: c.muted),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Icon(Icons.visibility_outlined, size: 11, color: c.muted),
+                  const SizedBox(width: 3),
+                  Text('${post['views'] ?? 0}', style: TextStyle(fontSize: 11, color: c.muted)),
+                  const SizedBox(width: 8),
+                  Text(formatDate(post['created_at']), style: TextStyle(fontSize: 11, color: c.muted)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   List<Widget> _contactsPane(OkiColors c, Company company) {
@@ -911,6 +1065,8 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
       if (company.phone.isNotEmpty) (Icons.phone_outlined, 'Телефон', company.phone),
       if (company.email.isNotEmpty) (Icons.mail_outline_rounded, 'Email', company.email),
       if (company.website.isNotEmpty) (Icons.language_rounded, 'Сайт', company.website),
+      if (company.city.isNotEmpty)
+        (Icons.location_city_outlined, 'Город', [company.city, company.region].where((s) => s.isNotEmpty).join(', ')),
       if (company.address.isNotEmpty) (Icons.location_on_outlined, 'Адрес', company.address),
     ];
     return [

@@ -78,14 +78,19 @@ ApiClient _workspaceApi({
   List<Map<String, dynamic>> reviews = const [],
   List<Map<String, dynamic>> members = const [],
   List<Map<String, dynamic>> invites = const [],
+  List<Map<String, dynamic>> stories = const [],
+  List<Map<String, dynamic>> companyListings = const [],
+  Map<String, dynamic>? storyQuota,
   Map<String, dynamic> shop = const {},
   Map<String, dynamic> verification = const {'verification_status': 'approved'},
   Map<String, dynamic> analytics = const {},
   int analyticsStatus = 200,
+  void Function(http.Request request)? onRequest,
 }) =>
     ApiClient(
       baseUrl: 'https://cms.example.test/api',
       client: MockClient((request) async {
+        onRequest?.call(request);
         final path = request.url.path;
         if (path.endsWith('/companies/my')) return _json({'companies': companies});
         if (path.endsWith('/shop')) return _json(shop);
@@ -104,7 +109,15 @@ ApiClient _workspaceApi({
         }
         if (path.endsWith('/paid-services')) return _json({'orders': []});
         if (path.endsWith('/activity')) return _json({'events': []});
-        if (path.endsWith('/stories')) return _json({'stories': []});
+        if (path.endsWith('/stories/quota')) {
+          return _json(storyQuota ?? {'free_limit': 3, 'free_used': 0, 'free_remaining': 3, 'price': 100});
+        }
+        if (request.method == 'DELETE' && path.contains('/stories/')) {
+          return _json({'message': 'Шопс удалён'});
+        }
+        if (path.endsWith('/stories')) return _json({'stories': stories});
+        if (path.endsWith('/posts')) return _json({'posts': []});
+        if (path.contains('/listings/company/')) return _json({'listings': companyListings});
         if (path.endsWith('/products')) return _json({'listings': [], 'total': 0});
         if (path.endsWith('/categories')) return _json({'categories': []});
         return _jsonStatus({'error': 'not found'}, 404);
@@ -230,6 +243,7 @@ void main() {
     expect(find.byKey(const ValueKey('cw-tab-overview')), findsOneWidget);
     expect(find.byKey(const ValueKey('cw-tab-reviews')), findsNothing);
     expect(find.byKey(const ValueKey('cw-tab-shop')), findsNothing);
+    expect(find.byKey(const ValueKey('cw-tab-posts')), findsNothing);
     expect(find.byKey(const ValueKey('cw-tab-members')), findsNothing);
     expect(find.byKey(const ValueKey('cw-tab-promo')), findsNothing);
 
@@ -316,6 +330,70 @@ void main() {
     expect(find.text('shop@example.ru'), findsOneWidget);
     expect(find.text('09:00–21:00'), findsOneWidget);
     expect(find.text('Редактировать данные'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('320px: шопсы магазина, квота, публикация и удаление', (tester) async {
+    final calls = <String>[];
+    final state = AppState(
+      api: _workspaceApi(
+        companies: [_ownerCompany()],
+        stories: [
+          {
+            'id': 's1',
+            'caption': 'Скидка на телефон',
+            'views': 12,
+            'expires_at': '2026-12-23T10:00:00Z',
+            'listing_id': 'l1',
+            'media_type': 'video',
+            'cover_image': null,
+            'is_out_of_stock': false,
+          },
+        ],
+        companyListings: [
+          {'id': 'l1', 'title': 'Смартфон', 'price': 19990, 'status': 'active', 'images': []},
+        ],
+        storyQuota: {'free_limit': 3, 'free_used': 1, 'free_remaining': 2, 'price': 100},
+        onRequest: (request) => calls.add('${request.method} ${request.url.path}'),
+      ),
+    );
+
+    await _pumpWorkspace(tester, state, width: 320, initialSection: 'stories');
+
+    expect(find.text('Бесплатных шопсов в этом месяце: 2 из 3.'), findsOneWidget);
+    expect(find.text('Скидка на телефон'), findsOneWidget);
+    expect(find.byKey(const ValueKey('cw-story-delete-s1')), findsOneWidget);
+
+    // Форма нового шопса: реальные товары компании и квота.
+    await tester.tap(find.byKey(const ValueKey('cw-new-story')));
+    await tester.pumpAndSettle();
+    expect(find.text('Новый шопс магазина'), findsOneWidget);
+    // Квота видна и в разделе, и в форме публикации.
+    expect(find.text('Бесплатных шопсов в этом месяце: 2 из 3.'), findsNWidgets(2));
+    expect(find.text('Смартфон'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded).first);
+    await tester.pumpAndSettle();
+
+    // Удаление шопса идёт на DELETE /stories/:id.
+    await tester.ensureVisible(find.byKey(const ValueKey('cw-story-delete-s1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('cw-story-delete-s1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Удалить'));
+    await tester.pumpAndSettle();
+
+    expect(calls, contains('DELETE /api/stories/s1'));
+    expect(find.text('Шопсов пока нет'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('390px: раздел «Посты» доступен владельцу с can_manage_stories', (tester) async {
+    final state = AppState(api: _workspaceApi(companies: [_ownerCompany()]));
+    await _pumpWorkspace(tester, state, width: 390);
+
+    await _tapTab(tester, 'posts');
+    expect(find.text('Публикации (0)'), findsOneWidget);
+    expect(find.text('Пока нет публикаций'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1118,7 +1118,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final quota = _storyQuota;
     final total = quota == null ? 0 : (num.tryParse('${quota['free_remaining'] ?? 0}') ?? 0).toInt();
     final limit = quota == null ? 0 : (num.tryParse('${quota['free_limit'] ?? 0}') ?? 0).toInt();
-    final priceValue = quota == null ? 99 : (num.tryParse('${quota['price'] ?? 99}') ?? 99).toInt();
+    final priceValue = quota == null ? 100 : (num.tryParse('${quota['price'] ?? 100}') ?? 100).toInt();
     return [
       Row(
         children: [
@@ -2384,19 +2384,10 @@ class _StoryComposerSheetState extends State<_StoryComposerSheet> {
         if (listingId != null && listingId.isNotEmpty) 'listing_id': listingId,
       });
       if (!mounted) return;
-      final result = story['id'] != null
-          ? story
-          : <String, dynamic>{
-              'id': 'story-${DateTime.now().millisecondsSinceEpoch}',
-              'media_url': url,
-              'media_type': 'video',
-              'caption': caption,
-              'views': 0,
-              'expires_at': DateTime.now().add(const Duration(days: 14)).toIso8601String(),
-              'is_active': true,
-              'user_id': widget.state.user?.id ?? '',
-            };
-      Navigator.of(context).pop(result);
+      // Никаких локальных «успехов»: если сервер не вернул шопс, публикация
+      // не состоялась и пользователь должен увидеть ошибку.
+      if (story['id'] == null) throw StateError('Сервер не вернул шопс');
+      Navigator.of(context).pop(story);
     } catch (e) {
       if (!mounted) return;
       setState(() {

@@ -471,10 +471,16 @@ class ApiClient {
     }
   }
 
-  Future<String?> findOrCreateConversation({String? listingId, String? userId}) async {
+  /// `POST /conversations` — личный диалог.
+  ///
+  /// Сервер ждёт `{listing_id, seller_id}`; `sellerId` (или `userId` для
+  /// совместимости) уходит именно в `seller_id` — иначе сервер отвечал 400
+  /// «listing_id и seller_id обязательны».
+  Future<String?> findOrCreateConversation({String? listingId, String? userId, String? sellerId}) async {
+    final seller = sellerId ?? userId;
     final json = await send('POST', '/conversations', body: {
       if (listingId != null) 'listing_id': listingId,
-      if (userId != null) 'user_id': userId,
+      if (seller != null && seller.isNotEmpty) 'seller_id': seller,
     });
     final map = asMap(json);
     final conv = map['conversation'] is Map ? asMap(map['conversation']) : (map['data'] is Map ? asMap(map['data']) : map);
@@ -537,6 +543,26 @@ class ApiClient {
   Future<Map<String, dynamic>> toggleStoryLike(String type, String storyId) async =>
       asMap(await send('POST', '/stories/$type/${Uri.encodeComponent(storyId)}/like'));
 
+  /// `GET /stories/:type/:id/likes` — счётчик лайков и лайкнул ли зритель.
+  Future<Map<String, dynamic>> fetchStoryLikes(String type, String storyId) async =>
+      asMap(await send('GET', '/stories/$type/${Uri.encodeComponent(storyId)}/likes'));
+
+  /// `POST /stories/:id/views` — просмотр магазинного шопса.
+  ///
+  /// Сервер считает просмотр уникальным для авторизованного зрителя
+  /// (`story_views` + UNIQUE) и не накручивает счётчик автору. Возвращает
+  /// актуальное число просмотров.
+  Future<int> recordCompanyStoryView(String storyId) async {
+    final map = asMap(await send('POST', '/stories/${Uri.encodeComponent(storyId)}/views'));
+    return _intValue(map['views']);
+  }
+
+  /// `POST /stories/users/:id/views` — просмотр личного шопса.
+  Future<int> recordUserStoryView(String storyId) async {
+    final map = asMap(await send('POST', '/stories/users/${Uri.encodeComponent(storyId)}/views'));
+    return _intValue(map['views']);
+  }
+
   /// `GET /stories/:type/:id/replies` — ответы на шопс.
   Future<List<Map<String, dynamic>>> fetchStoryReplies(String type, String storyId) async {
     final json = await send('GET', '/stories/$type/${Uri.encodeComponent(storyId)}/replies');
@@ -544,19 +570,85 @@ class ApiClient {
     return asList(json);
   }
 
-  /// `POST /stories/:type/:id/replies` — ответ на шопс.
-  Future<Map<String, dynamic>> sendStoryReply(String type, String storyId, String message) async =>
-      asMap(await send('POST', '/stories/$type/${Uri.encodeComponent(storyId)}/replies', body: {'message': message}));
+  /// `POST /stories/:type/:id/replies` — комментарий или ответ на комментарий.
+  ///
+  /// `parentId` прикрепляет ответ к ветке (сервер сам склеивает ответ на
+  /// ответ с корнем), `asCompany` доступен только владельцу/модератору
+  /// магазина, которому принадлежит шопс.
+  Future<Map<String, dynamic>> sendStoryReply(
+    String type,
+    String storyId,
+    String message, {
+    String? parentId,
+    bool asCompany = false,
+  }) async =>
+      asMap(await send('POST', '/stories/$type/${Uri.encodeComponent(storyId)}/replies', body: {
+        'message': message,
+        if (parentId != null && parentId.isNotEmpty) 'parent_id': parentId,
+        if (asCompany) 'as_company': true,
+      }));
+
+  /// `PATCH /stories/:type/:id/replies/:replyId` — редактировать свой ответ.
+  Future<Map<String, dynamic>> updateStoryReply(String type, String storyId, String replyId, String message) async {
+    final map = asMap(await send(
+      'PATCH',
+      '/stories/$type/${Uri.encodeComponent(storyId)}/replies/${Uri.encodeComponent(replyId)}',
+      body: {'message': message},
+    ));
+    return map['reply'] is Map ? asMap(map['reply']) : map;
+  }
+
+  /// `DELETE /stories/:type/:id/replies/:replyId` — удалить свой комментарий.
+  /// Ответы в ветке удаляются каскадом; возвращается число удалённых строк.
+  Future<int> deleteStoryReply(String type, String storyId, String replyId) async {
+    final map = asMap(await send(
+      'DELETE',
+      '/stories/$type/${Uri.encodeComponent(storyId)}/replies/${Uri.encodeComponent(replyId)}',
+    ));
+    final deleted = _intValue(map['deleted']);
+    return deleted > 0 ? deleted : 1;
+  }
 
   /// `GET /stories/shops/feed` (`fetchShopsFeed` из веб-версии).
-  Future<List<Map<String, dynamic>>> fetchShopsFeed({String tab = 'foryou', String? city, String? categoryId}) async {
-    final json = await send('GET', '/stories/shops/feed', query: {
+  ///
+  /// Возвращает страницу целиком: `stories`, `has_more`, `next_offset`.
+  /// `viewerCity` — выбранный город зрителя: это не фильтр, а сигнал
+  /// ранжирования «рядом со мной»; `city`/`categoryId` фильтруют по товару.
+  Future<Map<String, dynamic>> fetchShopsFeedPage({
+    String tab = 'foryou',
+    String? city,
+    String? categoryId,
+    String? viewerCity,
+    int offset = 0,
+    int limit = 10,
+  }) async {
+    final json = asMap(await send('GET', '/stories/shops/feed', query: {
       'tab': tab,
       'city': city,
       'category_id': categoryId,
-    });
-    if (json is Map && json['stories'] is List) return asList(json['stories']);
-    return asList(json);
+      'viewer_city': viewerCity,
+      'offset': offset,
+      'limit': limit,
+    }));
+    final stories = asList(json['stories']);
+    final rawNext = json['next_offset'];
+    final next = rawNext is num ? rawNext.toInt() : int.tryParse('${rawNext ?? ''}') ?? (offset + stories.length);
+    return {
+      'stories': stories,
+      'has_more': json['has_more'] == true,
+      'next_offset': next,
+    };
+  }
+
+  /// Совместимая обёртка: только список шопсов.
+  Future<List<Map<String, dynamic>>> fetchShopsFeed({String tab = 'foryou', String? city, String? categoryId, String? viewerCity}) async {
+    final page = await fetchShopsFeedPage(tab: tab, city: city, categoryId: categoryId, viewerCity: viewerCity);
+    return asList(page['stories']);
+  }
+
+  int _intValue(Object? value) {
+    if (value is num) return value.toInt();
+    return int.tryParse('${value ?? ''}') ?? 0;
   }
 
   // ──────────────────────────────── Поддомен магазина ────────────────────────────────
@@ -703,10 +795,55 @@ class ApiClient {
     return asList(map['posts']);
   }
 
+  /// `POST /companies/:companyId/posts` — создать пост (владелец или
+  /// модератор с `can_manage_stories`).
+  Future<Map<String, dynamic>> createCompanyPost(String companyId, Map<String, dynamic> payload) async {
+    final map = asMap(await send('POST', '/companies/${Uri.encodeComponent(companyId)}/posts', body: payload));
+    return map['post'] is Map ? asMap(map['post']) : map;
+  }
+
+  /// `PATCH /companies/:companyId/posts/:postId` — изменить пост.
+  Future<Map<String, dynamic>> updateCompanyPost(String companyId, String postId, Map<String, dynamic> payload) async {
+    final map = asMap(await send(
+      'PATCH',
+      '/companies/${Uri.encodeComponent(companyId)}/posts/${Uri.encodeComponent(postId)}',
+      body: payload,
+    ));
+    return map['post'] is Map ? asMap(map['post']) : map;
+  }
+
+  /// `PATCH /companies/:companyId/posts/:postId/pin` — закрепить/открепить.
+  Future<Map<String, dynamic>> toggleCompanyPostPin(String companyId, String postId) async {
+    final map = asMap(await send(
+      'PATCH',
+      '/companies/${Uri.encodeComponent(companyId)}/posts/${Uri.encodeComponent(postId)}/pin',
+    ));
+    return map['post'] is Map ? asMap(map['post']) : map;
+  }
+
+  /// `DELETE /companies/:companyId/posts/:postId`.
+  Future<void> deleteCompanyPost(String companyId, String postId) async {
+    await send('DELETE', '/companies/${Uri.encodeComponent(companyId)}/posts/${Uri.encodeComponent(postId)}');
+  }
+
   /// `GET /companies/:companyId/stories` — активные шопсы компании.
   Future<List<Map<String, dynamic>>> fetchCompanyStories(String companyId) async {
     final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/stories'));
     return asList(map['stories']);
+  }
+
+  /// `POST /companies/:companyId/stories` — опубликовать шопс магазина.
+  ///
+  /// Сервер принимает только видео (URL с видео-расширением), сам ставит
+  /// срок жизни 24 часа и цену первых 3 шопсов в месяц бесплатно.
+  /// Возвращает `{story, balance, charged, free_remaining}`.
+  Future<Map<String, dynamic>> createCompanyStory(String companyId, Map<String, dynamic> payload) async =>
+      asMap(await send('POST', '/companies/${Uri.encodeComponent(companyId)}/stories', body: payload));
+
+  /// `DELETE /stories/:id` — удалить шопс магазина (владелец/модератор).
+  /// Вместе с шопсом сервер удаляет созданный вместе с ним товар.
+  Future<void> deleteCompanyStory(String storyId) async {
+    await send('DELETE', '/stories/${Uri.encodeComponent(storyId)}');
   }
 
   /// `PATCH /companies/:companyId/stories/:storyId/availability` —
@@ -924,6 +1061,7 @@ class ApiClient {
     if (targetType == 'user') payload['target_user_id'] = targetId;
     if (targetType == 'store') payload['store_id'] = targetId;
     if (targetType == 'story') payload['story_id'] = targetId;
+    if (targetType == 'story_reply') payload['story_reply_id'] = targetId;
     if (targetType == 'review') payload['review_id'] = targetId;
     if (targetType == 'message') payload['message_id'] = targetId;
     if (targetType == 'conversation') payload['conversation_id'] = targetId;
