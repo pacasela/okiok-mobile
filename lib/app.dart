@@ -17,6 +17,7 @@ import 'pages/auth_page.dart';
 import 'pages/catalog_page.dart';
 import 'pages/chat_page.dart';
 import 'pages/company_page.dart';
+import 'pages/company_workspace_page.dart';
 import 'pages/create_listing_page.dart';
 import 'pages/dashboard_page.dart';
 import 'pages/home_page.dart';
@@ -492,6 +493,8 @@ Route<dynamic> _buildRoute(RouteSettings settings) {
         page = const DashboardPage(initialTab: 'profile');
       case 'shop':
         page = const DashboardPage(initialTab: 'shop');
+      case 'workspace':
+        page = const CompanyWorkspacePage();
       case 'company':
         page = const CompanyEditPage();
       default:

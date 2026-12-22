@@ -515,6 +515,22 @@ class ApiClient {
     return map['aggregate'] is Map ? asMap(map['aggregate']) : map;
   }
 
+  /// `POST /reviews/:id/respond` — ответ компании на отзыв
+  /// (owner/moderator с правом «Отзывы»).
+  Future<Map<String, dynamic>> respondToReview(String reviewId, String response) async {
+    final map = asMap(await send(
+      'POST',
+      '/reviews/${Uri.encodeComponent(reviewId)}/respond',
+      body: {'response': response.trim()},
+    ));
+    return map['review'] is Map ? asMap(map['review']) : map;
+  }
+
+  /// `DELETE /reviews/:id/respond` — удалить ответ компании.
+  Future<void> deleteReviewResponse(String reviewId) async {
+    await send('DELETE', '/reviews/${Uri.encodeComponent(reviewId)}/respond');
+  }
+
   // ──────────────────────────────── Шопсы ────────────────────────────────
 
   /// `POST /stories/:type/:id/like` (`toggleStoryLike` из веб-версии).
@@ -546,8 +562,163 @@ class ApiClient {
   // ──────────────────────────────── Поддомен магазина ────────────────────────────────
 
   /// `GET /companies/by-user` — компании текущего пользователя (auth).
+  /// `GET /companies/my` — компании, где пользователь владелец или участник
+  /// с правами (can_manage_listings/products/stories, can_respond_reviews).
   Future<List<Map<String, dynamic>>> fetchUserCompanies() async =>
-      asList(await send('GET', '/companies/by-user'));
+      asList(await send('GET', '/companies/my'));
+
+  // ───────────────────────────── Кабинет компании ─────────────────────────────
+
+  /// `GET /companies/:id/shop` — агрегированная витрина одним запросом:
+  /// компания, категории, статистика, контакты и первая страница товаров.
+  Future<Map<String, dynamic>> fetchCompanyShop(
+    String companyId, {
+    String? category,
+    String? search,
+    String? sort,
+    int limit = 12,
+    int offset = 0,
+  }) async =>
+      asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/shop', query: {
+        'category': category,
+        'search': search,
+        'sort': sort,
+        'limit': limit,
+        'offset': offset,
+      }));
+
+  /// `GET /companies/:id/products?category=&search=&sort=&limit=&offset=`
+  /// Возвращает `{listings, total}`.
+  Future<Map<String, dynamic>> fetchCompanyProducts(
+    String companyId, {
+    String? category,
+    String? search,
+    String? sort,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/products', query: {
+      'category': category,
+      'search': search,
+      'sort': sort,
+      'limit': limit,
+      'offset': offset,
+    }));
+    final listings = asList(map['listings']);
+    final rawTotal = map['total'];
+    final total = rawTotal is num ? rawTotal.toInt() : int.tryParse('${rawTotal ?? ''}') ?? listings.length;
+    return {'listings': listings, 'total': total};
+  }
+
+  /// `GET /listings/company/:companyId` — активные объявления компании
+  /// (без товаров витрины).
+  Future<List<Map<String, dynamic>>> fetchCompanyListings(String companyId) async {
+    final json = await send('GET', '/listings/company/${Uri.encodeComponent(companyId)}');
+    if (json is Map && json['listings'] is List) return asList(json['listings']);
+    return asList(json);
+  }
+
+  /// `GET /companies/:id/categories` — внутренние категории витрины.
+  /// Владелец/модератор с правом «Товары» может запросить и неактивные (`all=true`).
+  Future<List<Map<String, dynamic>>> fetchCompanyCategories(String companyId, {bool includeInactive = false}) async {
+    final map = asMap(await send(
+      'GET',
+      '/companies/${Uri.encodeComponent(companyId)}/categories',
+      query: {if (includeInactive) 'all': 'true'},
+    ));
+    return map['categories'] is List ? asList(map['categories']) : asList(map);
+  }
+
+  /// `GET /companies/:id/subscribers/count`.
+  Future<int> fetchCompanySubscriberCount(String companyId) async {
+    final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/subscribers/count'));
+    final raw = map['count'];
+    return raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}') ?? 0;
+  }
+
+  /// `GET /companies/:id/verification` — статус верификации; владельцу и
+  /// модератору сервер дополнительно отдаёт последнюю заявку.
+  Future<Map<String, dynamic>> fetchCompanyVerification(String companyId) async =>
+      asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/verification'));
+
+  /// `GET /companies/:id/activity` — лента активности компании (для участников).
+  Future<List<Map<String, dynamic>>> fetchCompanyActivity(String companyId) async {
+    final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/activity'));
+    return asList(map['events']);
+  }
+
+  /// `GET /companies/:id/members` — участники компании (owner/admin).
+  Future<List<Map<String, dynamic>>> fetchCompanyMembers(String companyId) async {
+    final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/members'));
+    return asList(map['members']);
+  }
+
+  /// `PATCH /companies/:id/members/:memberId` — роль и флаги прав модератора.
+  Future<Map<String, dynamic>> updateCompanyMember(String companyId, String memberId, Map<String, dynamic> payload) async {
+    final map = asMap(await send(
+      'PATCH',
+      '/companies/${Uri.encodeComponent(companyId)}/members/${Uri.encodeComponent(memberId)}',
+      body: payload,
+    ));
+    return map['member'] is Map ? asMap(map['member']) : map;
+  }
+
+  /// `DELETE /companies/:id/members/:memberId`.
+  Future<void> removeCompanyMember(String companyId, String memberId) async {
+    await send('DELETE', '/companies/${Uri.encodeComponent(companyId)}/members/${Uri.encodeComponent(memberId)}');
+  }
+
+  /// `GET /companies/:id/invites` — приглашения компании (owner).
+  Future<List<Map<String, dynamic>>> fetchCompanyInvites(String companyId) async {
+    final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/invites'));
+    return asList(map['invites']);
+  }
+
+  /// `POST /companies/:id/invites` — приглашение по email (owner).
+  Future<Map<String, dynamic>> inviteCompanyMember(String companyId, {required String email, String role = 'moderator'}) async =>
+      asMap(await send('POST', '/companies/${Uri.encodeComponent(companyId)}/invites', body: {
+        'email': email.trim(),
+        'role': role,
+      }));
+
+  /// `DELETE /companies/:id/invites/:inviteId`.
+  Future<void> revokeCompanyInvite(String companyId, String inviteId) async {
+    await send('DELETE', '/companies/${Uri.encodeComponent(companyId)}/invites/${Uri.encodeComponent(inviteId)}');
+  }
+
+  /// `GET /services/analytics/:companyId?period=week|month|quarter` —
+  /// аналитика компании (нужна активная услуга «Аналитика»).
+  Future<Map<String, dynamic>> fetchCompanyAnalytics(String companyId, {String period = 'month'}) async =>
+      asMap(await send('GET', '/services/analytics/${Uri.encodeComponent(companyId)}', query: {'period': period}));
+
+  /// `GET /companies/:id/paid-services` — активные и ожидающие услуги (owner).
+  Future<List<Map<String, dynamic>>> fetchCompanyPaidServices(String companyId) async {
+    final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/paid-services'));
+    return asList(map['orders']);
+  }
+
+  /// `GET /companies/:companyId/posts` — посты компании.
+  Future<List<Map<String, dynamic>>> fetchCompanyPosts(String companyId) async {
+    final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/posts'));
+    return asList(map['posts']);
+  }
+
+  /// `GET /companies/:companyId/stories` — активные шопсы компании.
+  Future<List<Map<String, dynamic>>> fetchCompanyStories(String companyId) async {
+    final map = asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/stories'));
+    return asList(map['stories']);
+  }
+
+  /// `PATCH /companies/:companyId/stories/:storyId/availability` —
+  /// пометка «Нет в наличии» у товара под шопсом.
+  Future<Map<String, dynamic>> setCompanyStoryAvailability(String companyId, String storyId, bool outOfStock) async {
+    final map = asMap(await send(
+      'PATCH',
+      '/companies/${Uri.encodeComponent(companyId)}/stories/${Uri.encodeComponent(storyId)}/availability',
+      body: {'is_out_of_stock': outOfStock},
+    ));
+    return map['story'] is Map ? asMap(map['story']) : map;
+  }
 
   Future<Map<String, dynamic>> checkShopDomain(String name) async =>
       asMap(await send('GET', '/services/domain/check', query: {'name': name}));

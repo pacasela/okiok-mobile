@@ -309,6 +309,11 @@ class Company {
     this.isVipMagazine = false,
     this.isRecommended = false,
     this.isPromoted = false,
+    this.isOwner = false,
+    this.canManageListings = false,
+    this.canManageProducts = false,
+    this.canManageStories = false,
+    this.canRespondReviews = false,
     this.createdAt,
   });
 
@@ -336,6 +341,12 @@ class Company {
   final bool isVipMagazine;
   final bool isRecommended;
   final bool isPromoted;
+  // Права из `/companies/my`: владелец или участник с отдельными флагами.
+  final bool isOwner;
+  final bool canManageListings;
+  final bool canManageProducts;
+  final bool canManageStories;
+  final bool canRespondReviews;
   final String? createdAt;
 
   factory Company.fromJson(Map<String, dynamic> j) {
@@ -369,6 +380,11 @@ class Company {
       isVipMagazine: asBool(j['is_vip_magazine']) || premium,
       isRecommended: asBool(j['is_recommended']),
       isPromoted: asBool(j['is_promoted']),
+      isOwner: asBool(j['is_owner']),
+      canManageListings: asBool(j['can_manage_listings']),
+      canManageProducts: asBool(j['can_manage_products']),
+      canManageStories: asBool(j['can_manage_stories']),
+      canRespondReviews: asBool(j['can_respond_reviews']),
       createdAt: nonEmpty(j['created_at']),
     );
   }
@@ -389,6 +405,11 @@ class Company {
     Map<String, String>? workingHours,
     int? subscriberCount,
     String? userId,
+    bool? isOwner,
+    bool? canManageListings,
+    bool? canManageProducts,
+    bool? canManageStories,
+    bool? canRespondReviews,
   }) =>
       Company(
         id: id,
@@ -415,6 +436,11 @@ class Company {
         isVipMagazine: isVipMagazine,
         isRecommended: isRecommended,
         isPromoted: isPromoted,
+        isOwner: isOwner ?? this.isOwner,
+        canManageListings: canManageListings ?? this.canManageListings,
+        canManageProducts: canManageProducts ?? this.canManageProducts,
+        canManageStories: canManageStories ?? this.canManageStories,
+        canRespondReviews: canRespondReviews ?? this.canRespondReviews,
         createdAt: createdAt,
       );
 }

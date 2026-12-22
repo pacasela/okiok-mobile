@@ -2133,6 +2133,13 @@ class _DashboardPageState extends State<DashboardPage> {
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(42)),
                 child: const Text('Открыть страницу компании'),
               ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).pushNamed('/dashboard/workspace'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(42)),
+                icon: const Icon(Icons.space_dashboard_outlined, size: 17),
+                label: const Text('Кабинет компании'),
+              ),
             ],
           ),
         ),

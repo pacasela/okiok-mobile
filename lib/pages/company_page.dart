@@ -1329,6 +1329,42 @@ class _CompanyEditPageState extends State<CompanyEditPage> {
             style: TextStyle(fontSize: 13.5, height: 1.5, color: c.muted),
           ),
           const SizedBox(height: 16),
+          if (_editingId != null) ...[
+            OkiCard(
+              padding: const EdgeInsets.all(13),
+              radius: 16,
+              onTap: () => Navigator.of(context).pushNamed('/dashboard/workspace'),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(color: c.primaryContainer, borderRadius: BorderRadius.circular(12)),
+                    alignment: Alignment.center,
+                    child: Icon(Icons.space_dashboard_outlined, size: 20, color: c.onContainer),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Кабинет компании', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text)),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Обзор, отзывы, сотрудники, аналитика и услуги',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, height: 1.35, color: c.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 20, color: c.muted),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           if (_error != null) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
