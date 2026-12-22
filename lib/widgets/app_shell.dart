@@ -89,7 +89,17 @@ class OkiSubPage extends StatelessWidget {
           ],
         ),
       ),
-      bottomNavigationBar: showBottomNav ? OkiBottomNav(activePath: activePath) : null,
+      // bottomBar (например, поле ввода в чате) раньше молча терялся:
+      // параметр принимали, но в дерево не добавляли.
+      bottomNavigationBar: (bottomBar != null || showBottomNav)
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (bottomBar != null) bottomBar!,
+                if (showBottomNav) OkiBottomNav(activePath: activePath),
+              ],
+            )
+          : null,
     );
   }
 }

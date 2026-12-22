@@ -13,6 +13,7 @@ import 'package:okiok_mobile/core/push.dart';
 import 'package:okiok_mobile/data/api_client.dart';
 import 'package:okiok_mobile/data/models.dart';
 import 'package:okiok_mobile/state/app_state.dart';
+import 'package:okiok_mobile/widgets/app_shell.dart';
 
 http.Response _json(Object body) => http.Response.bytes(
       utf8.encode(jsonEncode(body)),
@@ -293,6 +294,18 @@ void main() {
     await tester.pump();
 
     expect(find.text('Загрузка'), findsOneWidget);
+  });
+
+  testWidgets('OkiSubPage показывает переданный bottomBar (поле ввода чата)', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: OkiSubPage(
+        title: 'Диалог',
+        showBottomNav: false,
+        bottomBar: Text('COMPOSER'),
+        child: SizedBox(),
+      ),
+    ));
+    expect(find.text('COMPOSER'), findsOneWidget);
   });
 
   testWidgets('Экран загрузки OkiOk рендерится без переполнений', (tester) async {
