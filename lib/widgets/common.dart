@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../core/app_config.dart';
+import '../state/app_state.dart';
 import '../theme/tokens.dart';
 
 Uint8List? _decodeDataUri(String uri) {
@@ -57,8 +59,17 @@ class OkiImage extends StatelessWidget {
         errorBuilder: (context, error, stack) => fallback,
       );
     }
+    final resolved = resolveUrl(u);
+    // Приватные вложения чатов требуют Bearer-токен: <img>/Image.network
+    // сам по себе его не отправит.
+    final token = context.read<AppState>().api.token;
+    final isApiFile = Uri.tryParse(resolved)?.path.startsWith('/api/') ?? false;
+    final headers = isApiFile && token != null && token.isNotEmpty
+        ? {'Authorization': 'Bearer $token'}
+        : null;
     return Image.network(
-      resolveUrl(u),
+      resolved,
+      headers: headers,
       fit: fit,
       width: double.infinity,
       height: double.infinity,
