@@ -1244,6 +1244,8 @@ class _ShopSlide extends StatelessWidget {
             bottom: bottomPad + 190,
             child: Column(
               children: [
+                _ownerRailBadge(item, onAuthor: onAuthor, onFollow: onFollow),
+                const SizedBox(height: 14),
                 _railBtn(
                   item.liked
                       ? Icons.favorite_rounded
@@ -1615,6 +1617,50 @@ class _ShopSlide extends StatelessWidget {
       child: const Center(
         child: Icon(Icons.storefront_rounded, size: 72, color: Colors.white12),
       ),
+    );
+  }
+
+  /// Аватар автора в рейле (как в PWA) с кнопкой «+» для подписки.
+  Widget _ownerRailBadge(ShopFeedItem item, {VoidCallback? onAuthor, VoidCallback? onFollow}) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        InkWell(
+          onTap: onAuthor,
+          customBorder: const CircleBorder(),
+          child: Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 1.5),
+              color: _ink900,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: OkiImage(
+              url: item.ownerAvatar,
+              fallbackColor: _ink900,
+              icon: Icons.storefront_rounded,
+              iconSize: 18,
+            ),
+          ),
+        ),
+        if (!item.subscribed)
+          Positioned(
+            right: -5,
+            bottom: -5,
+            child: InkWell(
+              onTap: onFollow,
+              customBorder: const CircleBorder(),
+              child: Container(
+                width: 21,
+                height: 21,
+                decoration: const BoxDecoration(color: _gold, shape: BoxShape.circle),
+                child: const Icon(Icons.add_rounded, size: 15, color: _ink),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
