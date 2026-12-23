@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_config.dart';
 import '../core/formatters.dart';
@@ -12,6 +11,7 @@ import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/shop_comments_sheet.dart';
+import '../widgets/shop_video_player.dart';
 
 const _ink = Color(0xFF080B12);
 const _ink900 = Color(0xFF111722);
@@ -153,7 +153,10 @@ class _ShopsPageState extends State<ShopsPage> {
       );
       if (!mounted || generation != _generation) return;
       final rows = ApiClient.asList(page['stories']);
-      final mapped = rows.map(_fromApiFeed).where((e) => e.id.isNotEmpty).toList();
+      final mapped = rows
+          .map(_fromApiFeed)
+          .where((e) => e.id.isNotEmpty)
+          .toList();
       final seen = {for (final item in _items) item.id};
       final fresh = mapped.where((item) => !seen.contains(item.id)).toList();
       setState(() {
@@ -192,16 +195,22 @@ class _ShopsPageState extends State<ShopsPage> {
   }
 
   ShopFeedItem _fromApiFeed(Map<String, dynamic> j) {
-    final owner = j['owner'] is Map ? Map<String, dynamic>.from(j['owner'] as Map) : const <String, dynamic>{};
-    final product = j['product'] is Map ? Map<String, dynamic>.from(j['product'] as Map) : null;
-    final likes = j['likes'] is Map ? Map<String, dynamic>.from(j['likes'] as Map) : const <String, dynamic>{};
+    final owner = j['owner'] is Map
+        ? Map<String, dynamic>.from(j['owner'] as Map)
+        : const <String, dynamic>{};
+    final product = j['product'] is Map
+        ? Map<String, dynamic>.from(j['product'] as Map)
+        : null;
+    final likes = j['likes'] is Map
+        ? Map<String, dynamic>.from(j['likes'] as Map)
+        : const <String, dynamic>{};
     final mediaType = '${j['media_type'] ?? 'video'}';
     final cover = nonEmpty(j['cover_image']);
     final price = product == null ? 0.0 : asDouble(product['price']);
     return ShopFeedItem(
       id: '${j['id'] ?? ''}',
-      // В ленте шопс — видео. Плеера в приложении нет, поэтому кадром
-      // служит загруженная обложка; без неё показываем заглушку.
+      // В ленте шопс — видео. Обложка служит постером до старта плеера,
+      // а сам ролик играет встроенно из videoUrl.
       mediaUrl: mediaType == 'video' ? cover : nonEmpty(j['media_url']),
       videoUrl: nonEmpty(j['media_url']),
       coverImage: cover,
@@ -219,10 +228,14 @@ class _ShopsPageState extends State<ShopsPage> {
       productPrice: product == null ? '' : formatPrice(price),
       productImage: product == null ? null : nonEmpty(product['image']),
       productSlug: product == null ? '' : '${product['slug'] ?? ''}',
-      productCompanyCategory: product == null ? '' : '${product['company_category_name'] ?? ''}',
+      productCompanyCategory: product == null
+          ? ''
+          : '${product['company_category_name'] ?? ''}',
       price: price,
       listingId: product == null ? '' : '${product['id'] ?? ''}',
-      category: product == null ? '' : '${product['company_category_name'] ?? ''}',
+      category: product == null
+          ? ''
+          : '${product['company_category_name'] ?? ''}',
       likes: asInt(likes['count']),
       liked: likes['liked'] == true,
       repliesCount: asInt(j['replies_count']),
@@ -246,102 +259,198 @@ class _ShopsPageState extends State<ShopsPage> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: _ink900,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (ctx) {
-        return StatefulBuilder(builder: (ctx, setSheet) {
-          Widget chip(String label, bool active, VoidCallback onTap) {
-            return InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(999),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: active ? _gold : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: active ? _gold : Colors.white24),
+        return StatefulBuilder(
+          builder: (ctx, setSheet) {
+            Widget chip(String label, bool active, VoidCallback onTap) {
+              return InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: active ? _gold : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: active ? _gold : Colors.white24),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: active ? _ink : _cream70,
+                    ),
+                  ),
                 ),
-                child: Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: active ? _ink : _cream70)),
-              ),
-            );
-          }
+              );
+            }
 
-          return Padding(
-            padding: EdgeInsets.fromLTRB(17, 8, 17, 17 + MediaQuery.of(ctx).viewInsets.bottom),
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.tune_rounded, size: 17, color: _cream),
-                      const SizedBox(width: 7),
-                      const Expanded(child: Text('Фильтры', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _cream))),
-                      TextButton(
-                        onPressed: () => setSheet(() {
-                          city = '';
-                          cat = '';
-                        }),
-                        child: const Text('Сбросить', style: TextStyle(fontSize: 12.5, color: _cream70)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    const Icon(Icons.location_on_outlined, size: 14, color: _cream70),
-                    const SizedBox(width: 5),
-                    Text('Город продавца', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _cream70)),
-                  ]),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 7,
-                    runSpacing: 7,
-                    children: [
-                      chip('Все города', city.isEmpty, () => setSheet(() => city = '')),
-                      for (final ct in cities.take(30)) chip(ct, city == ct, () => setSheet(() => city = city == ct ? '' : ct)),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(children: [
-                    const Icon(Icons.sell_outlined, size: 14, color: _cream70),
-                    const SizedBox(width: 5),
-                    Text('Категория товара', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _cream70)),
-                  ]),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 7,
-                    runSpacing: 7,
-                    children: [
-                      chip('Все категории', cat.isEmpty, () => setSheet(() => cat = '')),
-                      for (final c in categories.where((c) => c.parentId == null)) chip(c.name, cat == c.id, () => setSheet(() => cat = cat == c.id ? '' : c.id)),
-                    ],
-                  ),
-                  if (cat.isNotEmpty && categories.any((c) => c.parentId == cat)) ...[
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                17,
+                8,
+                17,
+                17 + MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.tune_rounded, size: 17, color: _cream),
+                        const SizedBox(width: 7),
+                        const Expanded(
+                          child: Text(
+                            'Фильтры',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: _cream,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => setSheet(() {
+                            city = '';
+                            cat = '';
+                          }),
+                          child: const Text(
+                            'Сбросить',
+                            style: TextStyle(fontSize: 12.5, color: _cream70),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.location_on_outlined,
+                          size: 14,
+                          color: _cream70,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Город продавца',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _cream70,
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 7,
                       runSpacing: 7,
                       children: [
-                        for (final c in categories.where((c) => c.parentId == cat))
-                          chip(c.name, false, () => setSheet(() => cat = c.id)),
+                        chip(
+                          'Все города',
+                          city.isEmpty,
+                          () => setSheet(() => city = ''),
+                        ),
+                        for (final ct in cities.take(30))
+                          chip(
+                            ct,
+                            city == ct,
+                            () => setSheet(() => city = city == ct ? '' : ct),
+                          ),
                       ],
                     ),
-                  ],
-                  const SizedBox(height: 18),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: FilledButton(
-                      onPressed: () => Navigator.of(ctx).pop(true),
-                      style: FilledButton.styleFrom(backgroundColor: _gold, foregroundColor: _ink, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                      child: const Text('Применить', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.sell_outlined,
+                          size: 14,
+                          color: _cream70,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Категория товара',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _cream70,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: [
+                        chip(
+                          'Все категории',
+                          cat.isEmpty,
+                          () => setSheet(() => cat = ''),
+                        ),
+                        for (final c in categories.where(
+                          (c) => c.parentId == null,
+                        ))
+                          chip(
+                            c.name,
+                            cat == c.id,
+                            () => setSheet(() => cat = cat == c.id ? '' : c.id),
+                          ),
+                      ],
+                    ),
+                    if (cat.isNotEmpty &&
+                        categories.any((c) => c.parentId == cat)) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 7,
+                        children: [
+                          for (final c in categories.where(
+                            (c) => c.parentId == cat,
+                          ))
+                            chip(
+                              c.name,
+                              false,
+                              () => setSheet(() => cat = c.id),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: FilledButton(
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _gold,
+                          foregroundColor: _ink,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        child: const Text(
+                          'Применить',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-        });
+            );
+          },
+        );
       },
     );
     if (applied == true && mounted) {
@@ -367,7 +476,9 @@ class _ShopsPageState extends State<ShopsPage> {
       items: _items,
       tab: _tab,
       cityFilter: _cityFilter,
-      categoryFilter: categoryName.isNotEmpty ? categoryName : (_categoryFilter.isEmpty ? '' : 'Категория'),
+      categoryFilter: categoryName.isNotEmpty
+          ? categoryName
+          : (_categoryFilter.isEmpty ? '' : 'Категория'),
       loading: _loading,
       loadingMore: _loadingMore,
       hasMore: _hasMore,
@@ -441,7 +552,9 @@ class _ShopsViewerState extends State<_ShopsViewer> {
     var initial = 0;
     final start = widget.startId;
     if (start != null && start.isNotEmpty) {
-      final idx = widget.items.indexWhere((e) => e.id == start || e.listingId == start || e.id == 'shop-$start');
+      final idx = widget.items.indexWhere(
+        (e) => e.id == start || e.listingId == start || e.id == 'shop-$start',
+      );
       if (idx >= 0) {
         initial = idx;
         _startResolved = true;
@@ -459,7 +572,9 @@ class _ShopsViewerState extends State<_ShopsViewer> {
     if (widget.items.isEmpty) return;
     final start = widget.startId;
     if (!_startResolved && start != null && start.isNotEmpty) {
-      final idx = widget.items.indexWhere((e) => e.id == start || e.listingId == start || e.id == 'shop-$start');
+      final idx = widget.items.indexWhere(
+        (e) => e.id == start || e.listingId == start || e.id == 'shop-$start',
+      );
       if (idx >= 0) {
         _startResolved = true;
         _active = idx;
@@ -519,14 +634,19 @@ class _ShopsViewerState extends State<_ShopsViewer> {
   Future<bool> _requireLogin() async {
     final state = context.read<AppState>();
     if (state.isLoggedIn) return true;
-    await Navigator.of(context).pushNamed('/signin', arguments: {'next': '/shops'});
+    await Navigator.of(
+      context,
+    ).pushNamed('/signin', arguments: {'next': '/shops'});
     if (!mounted) return false;
     return context.read<AppState>().isLoggedIn;
   }
 
   Future<void> _toggleFollow(ShopFeedItem item) async {
     if (!item.isCompany || item.ownerId.isEmpty) return;
-    if (item.ownerUserId.isNotEmpty && item.ownerUserId == context.read<AppState>().user?.id) return;
+    if (item.ownerUserId.isNotEmpty &&
+        item.ownerUserId == context.read<AppState>().user?.id) {
+      return;
+    }
     if (!await _requireLogin() || !mounted) return;
     final next = !item.subscribed;
     setState(() => item.subscribed = next);
@@ -553,7 +673,10 @@ class _ShopsViewerState extends State<_ShopsViewer> {
       item.likes = (prev + (wasLiked ? -1 : 1)).clamp(0, 1 << 31).toInt();
     });
     try {
-      final r = await context.read<AppState>().api.toggleStoryLike(item.isCompany ? 'company' : 'user', item.id);
+      final r = await context.read<AppState>().api.toggleStoryLike(
+        item.isCompany ? 'company' : 'user',
+        item.id,
+      );
       if (!mounted) return;
       final liked = r['liked'] == true;
       setState(() {
@@ -582,9 +705,9 @@ class _ShopsViewerState extends State<_ShopsViewer> {
     if (!await _requireLogin() || !mounted) return;
     try {
       final id = await context.read<AppState>().api.findOrCreateConversation(
-            listingId: item.listingId,
-            userId: item.ownerUserId.isEmpty ? null : item.ownerUserId,
-          );
+        listingId: item.listingId,
+        userId: item.ownerUserId.isEmpty ? null : item.ownerUserId,
+      );
       if (!mounted) return;
       if (id == null || id.isEmpty) {
         showOkiToast(context, 'Не удалось открыть чат', error: true);
@@ -610,7 +733,9 @@ class _ShopsViewerState extends State<_ShopsViewer> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: const Color(0xF20B1019),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
       builder: (ctx) => ShopCommentsSheet(
         storyId: item.id,
         isCompanyStory: item.isCompany,
@@ -627,7 +752,9 @@ class _ShopsViewerState extends State<_ShopsViewer> {
   }
 
   void _openAuthor(ShopFeedItem item) {
-    if (item.isCompany && item.ownerSlug != null && item.ownerSlug!.isNotEmpty) {
+    if (item.isCompany &&
+        item.ownerSlug != null &&
+        item.ownerSlug!.isNotEmpty) {
       Navigator.of(context).pushNamed('/company/${item.ownerSlug}');
     } else if (item.ownerUserId.isNotEmpty) {
       Navigator.of(context).pushNamed('/store/${item.ownerUserId}');
@@ -637,7 +764,13 @@ class _ShopsViewerState extends State<_ShopsViewer> {
   Future<void> _reportStory(ShopFeedItem item) async {
     if (!await _requireLogin()) return;
     if (!mounted) return;
-    const reasons = ['Спам', 'Мошенничество', 'Запрещённый товар', 'Неполные или ложные данные', 'Другое'];
+    const reasons = [
+      'Спам',
+      'Мошенничество',
+      'Запрещённый товар',
+      'Неполные или ложные данные',
+      'Другое',
+    ];
     var reason = reasons.first;
     final details = TextEditingController();
     final c = context.oki;
@@ -646,20 +779,34 @@ class _ShopsViewerState extends State<_ShopsViewer> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialog) => AlertDialog(
           backgroundColor: c.surface,
-          title: Text('Жалоба на шопс', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c.text)),
+          title: Text(
+            'Жалоба на шопс',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: c.text,
+            ),
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Модератор проверит ролик и товар.', style: TextStyle(fontSize: 13, height: 1.45, color: c.muted)),
+                Text(
+                  'Модератор проверит ролик и товар.',
+                  style: TextStyle(fontSize: 13, height: 1.45, color: c.muted),
+                ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
                   children: [
                     for (final r in reasons)
-                      ChoiceChip(label: Text(r, style: const TextStyle(fontSize: 12)), selected: reason == r, onSelected: (_) => setDialog(() => reason = r)),
+                      ChoiceChip(
+                        label: Text(r, style: const TextStyle(fontSize: 12)),
+                        selected: reason == r,
+                        onSelected: (_) => setDialog(() => reason = r),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -668,14 +815,22 @@ class _ShopsViewerState extends State<_ShopsViewer> {
                   maxLines: 3,
                   maxLength: 1000,
                   style: TextStyle(fontSize: 13.5, color: c.text),
-                  decoration: const InputDecoration(hintText: 'Что именно нарушает правила? (необязательно)'),
+                  decoration: const InputDecoration(
+                    hintText: 'Что именно нарушает правила? (необязательно)',
+                  ),
                 ),
               ],
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Отмена')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Отправить')),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Отправить'),
+            ),
           ],
         ),
       ),
@@ -685,11 +840,11 @@ class _ShopsViewerState extends State<_ShopsViewer> {
     if (submit != true || !mounted) return;
     try {
       await context.read<AppState>().api.createComplaint(
-            targetType: 'story',
-            targetId: item.id,
-            reason: reason,
-            details: text.isEmpty ? null : text,
-          );
+        targetType: 'story',
+        targetId: item.id,
+        reason: reason,
+        details: text.isEmpty ? null : text,
+      );
       if (!mounted) return;
       showOkiToast(context, 'Жалоба отправлена на рассмотрение');
     } catch (e) {
@@ -710,7 +865,12 @@ class _ShopsViewerState extends State<_ShopsViewer> {
       body: Stack(
         children: [
           if (widget.loading && items.isEmpty)
-            const _FeedMessage(icon: Icons.play_circle_outline_rounded, title: 'Загружаем шопсы…', subtitle: 'Секунду — подбираем ленту', spinner: true)
+            const _FeedMessage(
+              icon: Icons.play_circle_outline_rounded,
+              title: 'Загружаем шопсы…',
+              subtitle: 'Секунду — подбираем ленту',
+              spinner: true,
+            )
           else if (widget.error != null && items.isEmpty)
             _FeedMessage(
               icon: Icons.cloud_off_rounded,
@@ -721,14 +881,23 @@ class _ShopsViewerState extends State<_ShopsViewer> {
             )
           else if (isEmpty)
             _FeedMessage(
-              icon: widget.tab == 'following' ? Icons.people_outline_rounded : Icons.play_circle_outline_rounded,
+              icon: widget.tab == 'following'
+                  ? Icons.people_outline_rounded
+                  : Icons.play_circle_outline_rounded,
               title: widget.tab == 'following'
-                  ? (state.isLoggedIn ? 'В подписках пока нет шопсов' : 'Войдите, чтобы видеть шопсы подписок')
+                  ? (state.isLoggedIn
+                        ? 'В подписках пока нет шопсов'
+                        : 'Войдите, чтобы видеть шопсы подписок')
                   : 'Пока нет активных шопсов',
               subtitle: widget.tab == 'following'
                   ? 'Подпишитесь на магазины в каталоге — их ролики появятся здесь.'
                   : 'Загляните позже или выберите другую категорию.',
-              actionLabel: widget.cityFilter.isNotEmpty || widget.categoryFilter.isNotEmpty || widget.tab != 'foryou' ? 'Показать все шопсы' : null,
+              actionLabel:
+                  widget.cityFilter.isNotEmpty ||
+                      widget.categoryFilter.isNotEmpty ||
+                      widget.tab != 'foryou'
+                  ? 'Показать все шопсы'
+                  : null,
               onAction: () {
                 widget.onClearFilters();
                 widget.onTab('foryou');
@@ -744,6 +913,7 @@ class _ShopsViewerState extends State<_ShopsViewer> {
                 final item = items[i];
                 return _ShopSlide(
                   item: item,
+                  isActive: i == _active,
                   onLike: () => _toggleLike(item),
                   onFollow: () => _toggleFollow(item),
                   onComments: () => _openComments(item),
@@ -752,7 +922,9 @@ class _ShopsViewerState extends State<_ShopsViewer> {
                   onAuthor: () => _openAuthor(item),
                   onReport: () => _reportStory(item),
                   onProduct: () {
-                    final slug = item.productSlug.isNotEmpty ? item.productSlug : item.listingId;
+                    final slug = item.productSlug.isNotEmpty
+                        ? item.productSlug
+                        : item.listingId;
                     if (slug.isEmpty) return;
                     Navigator.of(context).pushNamed('/product/$slug');
                   },
@@ -764,20 +936,50 @@ class _ShopsViewerState extends State<_ShopsViewer> {
             left: 0,
             right: 0,
             child: Container(
-              padding: EdgeInsets.only(top: topPad + 6, left: 12, right: 12, bottom: 10),
+              padding: EdgeInsets.only(
+                top: topPad + 6,
+                left: 12,
+                right: 12,
+                bottom: 10,
+              ),
               decoration: const BoxDecoration(
-                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xCC000000), Colors.transparent]),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xCC000000), Colors.transparent],
+                ),
               ),
               child: Row(
                 children: [
-                  _circleBtn(Icons.close_rounded, () => Navigator.of(context).maybePop()),
+                  _circleBtn(
+                    Icons.close_rounded,
+                    () => Navigator.of(context).maybePop(),
+                  ),
                   Expanded(
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: _tabBtn('Для вас', widget.tab == 'foryou', () => widget.onTab('foryou')))),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: _tabBtn(
+                              'Для вас',
+                              widget.tab == 'foryou',
+                              () => widget.onTab('foryou'),
+                            ),
+                          ),
+                        ),
                         const SizedBox(width: 14),
-                        Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: _tabBtn('Подписки', widget.tab == 'following', () => widget.onTab('following')))),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: _tabBtn(
+                              'Подписки',
+                              widget.tab == 'following',
+                              () => widget.onTab('following'),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -785,11 +987,19 @@ class _ShopsViewerState extends State<_ShopsViewer> {
                     clipBehavior: Clip.none,
                     children: [
                       _circleBtn(Icons.tune_rounded, widget.onFilters),
-                      if (widget.cityFilter.isNotEmpty || widget.categoryFilter.isNotEmpty)
+                      if (widget.cityFilter.isNotEmpty ||
+                          widget.categoryFilter.isNotEmpty)
                         Positioned(
                           right: 0,
                           top: 0,
-                          child: Container(width: 9, height: 9, decoration: const BoxDecoration(color: _gold, shape: BoxShape.circle)),
+                          child: Container(
+                            width: 9,
+                            height: 9,
+                            decoration: const BoxDecoration(
+                              color: _gold,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
                         ),
                     ],
                   ),
@@ -804,14 +1014,30 @@ class _ShopsViewerState extends State<_ShopsViewer> {
               right: 0,
               child: Center(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(999)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: _cream70)),
+                      SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.6,
+                          color: _cream70,
+                        ),
+                      ),
                       SizedBox(width: 6),
-                      Text('ещё шопсы', style: TextStyle(fontSize: 11, color: _cream70)),
+                      Text(
+                        'ещё шопсы',
+                        style: TextStyle(fontSize: 11, color: _cream70),
+                      ),
                     ],
                   ),
                 ),
@@ -829,7 +1055,11 @@ class _ShopsViewerState extends State<_ShopsViewer> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        child: SizedBox(width: 40, height: 40, child: Icon(icon, size: 21, color: _cream)),
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Icon(icon, size: 21, color: _cream),
+        ),
       ),
     );
   }
@@ -843,13 +1073,23 @@ class _ShopsViewerState extends State<_ShopsViewer> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: active ? _cream : _cream50)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: active ? _cream : _cream50,
+              ),
+            ),
             const SizedBox(height: 4),
             AnimatedContainer(
               duration: const Duration(milliseconds: 180),
               width: active ? 24 : 0,
               height: 2.5,
-              decoration: BoxDecoration(color: _gold, borderRadius: BorderRadius.circular(2)),
+              decoration: BoxDecoration(
+                color: _gold,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
           ],
         ),
@@ -884,20 +1124,46 @@ class _FeedMessage extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (spinner)
-              const SizedBox(width: 42, height: 42, child: CircularProgressIndicator(strokeWidth: 2.4, color: _gold))
+              const SizedBox(
+                width: 42,
+                height: 42,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  color: _gold,
+                ),
+              )
             else
               Icon(icon, size: 56, color: _cream50),
             const SizedBox(height: 14),
-            Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: _cream)),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: _cream,
+              ),
+            ),
             if (subtitle != null) ...[
               const SizedBox(height: 8),
-              Text(subtitle!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13.5, height: 1.5, color: _cream50)),
+              Text(
+                subtitle!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.5,
+                  color: _cream50,
+                ),
+              ),
             ],
             if (actionLabel != null) ...[
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: onAction,
-                style: FilledButton.styleFrom(backgroundColor: _gold, foregroundColor: _ink),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _gold,
+                  foregroundColor: _ink,
+                ),
                 child: Text(actionLabel!),
               ),
             ],
@@ -911,6 +1177,7 @@ class _FeedMessage extends StatelessWidget {
 class _ShopSlide extends StatelessWidget {
   const _ShopSlide({
     required this.item,
+    required this.isActive,
     required this.onLike,
     required this.onFollow,
     required this.onComments,
@@ -922,6 +1189,9 @@ class _ShopSlide extends StatelessWidget {
   });
 
   final ShopFeedItem item;
+
+  /// Активный слайд ленты: только он держит встроенный видеоплеер.
+  final bool isActive;
   final VoidCallback onLike;
   final VoidCallback onFollow;
   final VoidCallback onComments;
@@ -936,21 +1206,23 @@ class _ShopSlide extends StatelessWidget {
     final bottomPad = MediaQuery.paddingOf(context).bottom;
     final avatarUrl = item.ownerAvatar;
     final userId = context.watch<AppState>().user?.id ?? '';
-    final isOwn = userId.isNotEmpty && (item.ownerUserId == userId || item.ownerId == userId);
+    final isOwn =
+        userId.isNotEmpty &&
+        (item.ownerUserId == userId || item.ownerId == userId);
     final canFollow = item.isCompany && !isOwn;
     return SizedBox.expand(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Container(
-            color: _ink900,
-            child: item.mediaUrl != null
-                ? OkiImage(url: item.mediaUrl, fallbackColor: _ink900, icon: Icons.storefront_rounded, iconSize: 56)
-                : _placeholder(),
-          ),
+          Container(color: _ink900, child: _media()),
           const DecoratedBox(
             decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x99000000), Colors.transparent], stops: [0, 0.22]),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x99000000), Colors.transparent],
+                stops: [0, 0.22],
+              ),
             ),
           ),
           const DecoratedBox(
@@ -958,47 +1230,48 @@ class _ShopSlide extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.bottomCenter,
                 end: Alignment.topCenter,
-                colors: [Color(0xE6000000), Color(0x66000000), Colors.transparent],
+                colors: [
+                  Color(0xE6000000),
+                  Color(0x66000000),
+                  Colors.transparent,
+                ],
                 stops: [0, 0.32, 0.65],
               ),
             ),
           ),
-          if (item.mediaType == 'video')
-            Center(
-              child: Material(
-                color: const Color(0x80000000),
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  // Встроенного плеера в приложении нет: открываем ролик во
-                  // внешнем приложении, а не показываем неработающую кнопку.
-                  onTap: () => _openVideo(context),
-                  child: const SizedBox(
-                    width: 64,
-                    height: 64,
-                    child: Icon(Icons.play_arrow_rounded, size: 32, color: _cream, semanticLabel: 'Смотреть видео'),
-                  ),
-                ),
-              ),
-            ),
           Positioned(
             right: 10,
             bottom: bottomPad + 190,
             child: Column(
               children: [
                 _railBtn(
-                  item.liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                  item.liked
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
                   onTap: onLike,
                   color: item.liked ? const Color(0xFFFF5A6E) : _cream,
                   count: formatNumber(item.likes),
                   semantic: 'Нравится',
                 ),
                 const SizedBox(height: 12),
-                _railBtn(Icons.chat_bubble_outline_rounded, onTap: onComments, count: formatNumber(item.repliesCount), semantic: 'Комментарии'),
+                _railBtn(
+                  Icons.chat_bubble_outline_rounded,
+                  onTap: onComments,
+                  count: formatNumber(item.repliesCount),
+                  semantic: 'Комментарии',
+                ),
                 const SizedBox(height: 12),
-                _railBtn(Icons.send_rounded, onTap: onShare, semantic: 'Поделиться'),
+                _railBtn(
+                  Icons.send_rounded,
+                  onTap: onShare,
+                  semantic: 'Поделиться',
+                ),
                 const SizedBox(height: 12),
-                _railBtn(Icons.flag_outlined, onTap: onReport, semantic: 'Пожаловаться'),
+                _railBtn(
+                  Icons.flag_outlined,
+                  onTap: onReport,
+                  semantic: 'Пожаловаться',
+                ),
               ],
             ),
           ),
@@ -1021,15 +1294,34 @@ class _ShopSlide extends StatelessWidget {
                         padding: const EdgeInsets.all(2),
                         decoration: const BoxDecoration(
                           shape: BoxShape.circle,
-                          gradient: LinearGradient(colors: [_gold, Color(0xFFF0806A)]),
+                          gradient: LinearGradient(
+                            colors: [_gold, Color(0xFFF0806A)],
+                          ),
                         ),
                         child: Container(
-                          decoration: const BoxDecoration(color: _ink900, shape: BoxShape.circle),
+                          decoration: const BoxDecoration(
+                            color: _ink900,
+                            shape: BoxShape.circle,
+                          ),
                           clipBehavior: Clip.antiAlias,
                           alignment: Alignment.center,
                           child: avatarUrl != null && avatarUrl.isNotEmpty
-                              ? OkiImage(url: avatarUrl, fallbackColor: _ink900, icon: Icons.person_rounded, iconSize: 16)
-                              : Text(item.ownerName.isEmpty ? '?' : item.ownerName[0].toUpperCase(), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _gold)),
+                              ? OkiImage(
+                                  url: avatarUrl,
+                                  fallbackColor: _ink900,
+                                  icon: Icons.person_rounded,
+                                  iconSize: 16,
+                                )
+                              : Text(
+                                  item.ownerName.isEmpty
+                                      ? '?'
+                                      : item.ownerName[0].toUpperCase(),
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: _gold,
+                                  ),
+                                ),
                         ),
                       ),
                     ),
@@ -1041,9 +1333,25 @@ class _ShopSlide extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Flexible(
-                              child: Text(item.ownerName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _cream)),
+                              child: Text(
+                                item.ownerName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: _cream,
+                                ),
+                              ),
                             ),
-                            if (item.isCompany || item.isVerified) ...[const SizedBox(width: 4), const Icon(Icons.verified_rounded, size: 14, color: _gold)],
+                            if (item.isCompany || item.isVerified) ...[
+                              const SizedBox(width: 4),
+                              const Icon(
+                                Icons.verified_rounded,
+                                size: 14,
+                                color: _gold,
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1054,7 +1362,10 @@ class _ShopSlide extends StatelessWidget {
                         onTap: onFollow,
                         borderRadius: BorderRadius.circular(8),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 5,
+                          ),
                           decoration: BoxDecoration(
                             color: item.subscribed ? Colors.transparent : _gold,
                             borderRadius: BorderRadius.circular(999),
@@ -1062,7 +1373,11 @@ class _ShopSlide extends StatelessWidget {
                           ),
                           child: Text(
                             item.subscribed ? 'Вы подписаны' : 'Подписаться',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: item.subscribed ? _gold : _ink),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: item.subscribed ? _gold : _ink,
+                            ),
                           ),
                         ),
                       ),
@@ -1071,19 +1386,42 @@ class _ShopSlide extends StatelessWidget {
                 ),
                 if (item.caption.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  Text(item.caption, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.4, color: Color(0xE6FFF8E7))),
+                  Text(
+                    item.caption,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.4,
+                      color: Color(0xE6FFF8E7),
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    const Icon(Icons.visibility_outlined, size: 12, color: _cream50),
+                    const Icon(
+                      Icons.visibility_outlined,
+                      size: 12,
+                      color: _cream50,
+                    ),
                     const SizedBox(width: 4),
-                    Text(formatNumber(item.views), style: const TextStyle(fontSize: 11, color: _cream50)),
+                    Text(
+                      formatNumber(item.views),
+                      style: const TextStyle(fontSize: 11, color: _cream50),
+                    ),
                     if (item.productTitle.isNotEmpty) ...[
                       const SizedBox(width: 12),
-                      const Icon(Icons.shopping_bag_outlined, size: 12, color: _cream50),
+                      const Icon(
+                        Icons.shopping_bag_outlined,
+                        size: 12,
+                        color: _cream50,
+                      ),
                       const SizedBox(width: 4),
-                      const Text('товар в видео', style: TextStyle(fontSize: 11, color: _cream50)),
+                      const Text(
+                        'товар в видео',
+                        style: TextStyle(fontSize: 11, color: _cream50),
+                      ),
                     ],
                   ],
                 ),
@@ -1112,34 +1450,75 @@ class _ShopSlide extends StatelessWidget {
                                     width: 48,
                                     height: 48,
                                     child: item.productImage != null
-                                        ? OkiImage(url: item.productImage, fallbackColor: Colors.white10, icon: Icons.image_outlined, iconSize: 18)
-                                        : Container(color: Colors.white10, child: const Icon(Icons.image_outlined, size: 18, color: _cream50)),
+                                        ? OkiImage(
+                                            url: item.productImage,
+                                            fallbackColor: Colors.white10,
+                                            icon: Icons.image_outlined,
+                                            iconSize: 18,
+                                          )
+                                        : Container(
+                                            color: Colors.white10,
+                                            child: const Icon(
+                                              Icons.image_outlined,
+                                              size: 18,
+                                              color: _cream50,
+                                            ),
+                                          ),
                                   ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Text(item.productTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _cream)),
+                                      Text(
+                                        item.productTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: _cream,
+                                        ),
+                                      ),
                                       const SizedBox(height: 5),
                                       Row(
                                         children: [
                                           Expanded(
                                             child: Text(
-                                              item.isOutOfStock ? 'Нет в наличии' : 'Цена в магазине',
-                                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: item.isOutOfStock ? const Color(0xFFFFB4AB) : _cream70),
+                                              item.isOutOfStock
+                                                  ? 'Нет в наличии'
+                                                  : 'Цена в магазине',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: item.isOutOfStock
+                                                    ? const Color(0xFFFFB4AB)
+                                                    : _cream70,
+                                              ),
                                             ),
                                           ),
                                           if (!item.isOutOfStock)
-                                            Text(item.productPrice, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: _gold)),
+                                            Text(
+                                              item.productPrice,
+                                              style: const TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: _gold,
+                                              ),
+                                            ),
                                         ],
                                       ),
                                     ],
                                   ),
                                 ),
                                 const SizedBox(width: 6),
-                                const Icon(Icons.shopping_bag_outlined, size: 17, color: _cream50),
+                                const Icon(
+                                  Icons.shopping_bag_outlined,
+                                  size: 17,
+                                  color: _cream50,
+                                ),
                               ],
                             ),
                           ),
@@ -1152,19 +1531,29 @@ class _ShopSlide extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(vertical: 9),
                               decoration: BoxDecoration(
                                 color: _gold.withValues(alpha: 0.15),
-                                border: const Border(top: BorderSide(color: Colors.white12)),
+                                border: const Border(
+                                  top: BorderSide(color: Colors.white12),
+                                ),
                               ),
                               child: const Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(Icons.chat_bubble_outline_rounded, size: 14, color: _gold),
+                                  Icon(
+                                    Icons.chat_bubble_outline_rounded,
+                                    size: 14,
+                                    color: _gold,
+                                  ),
                                   SizedBox(width: 5),
                                   Flexible(
                                     child: Text(
                                       'Написать продавцу',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _gold),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _gold,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -1183,36 +1572,59 @@ class _ShopSlide extends StatelessWidget {
     );
   }
 
-  Future<void> _openVideo(BuildContext context) async {
-    final raw = item.videoUrl;
-    if (raw == null || raw.isEmpty) {
-      showOkiToast(context, 'Видео недоступно', error: true);
-      return;
+  /// Медиа слайда: активный видео-шопс играет встроенно, остальные
+  /// показывают постер, чтобы не держать лишние контроллеры.
+  Widget _media() {
+    if (item.mediaType == 'video' && isActive) {
+      return ShopVideoPlayer(
+        key: ValueKey('shop-video-${item.id}'),
+        url: _resolveVideoUrl(item.videoUrl),
+        posterUrl: item.coverImage ?? item.mediaUrl,
+      );
     }
-    final url = RegExp(r'^https?://', caseSensitive: false).hasMatch(raw) ? raw : AppConfig.absolute(raw);
-    final uri = Uri.tryParse(url);
-    if (uri == null || url.isEmpty) {
-      showOkiToast(context, 'Видео недоступно', error: true);
-      return;
+    final preview = item.mediaUrl;
+    if (preview != null && preview.isNotEmpty) {
+      return OkiImage(
+        url: preview,
+        fallbackColor: _ink900,
+        icon: Icons.storefront_rounded,
+        iconSize: 56,
+      );
     }
-    try {
-      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!ok && context.mounted) showOkiToast(context, 'Не удалось открыть видео', error: true);
-    } catch (_) {
-      if (context.mounted) showOkiToast(context, 'Не удалось открыть видео', error: true);
+    return _placeholder();
+  }
+
+  String _resolveVideoUrl(String? raw) {
+    final value = raw?.trim() ?? '';
+    if (value.isEmpty) return '';
+    if (RegExp(r'^https?://', caseSensitive: false).hasMatch(value)) {
+      return value;
     }
+    return AppConfig.absolute(value);
   }
 
   Widget _placeholder() {
     return Container(
       decoration: const BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF1B2333), Color(0xFF0B1019)]),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF1B2333), Color(0xFF0B1019)],
+        ),
       ),
-      child: const Center(child: Icon(Icons.storefront_rounded, size: 72, color: Colors.white12)),
+      child: const Center(
+        child: Icon(Icons.storefront_rounded, size: 72, color: Colors.white12),
+      ),
     );
   }
 
-  Widget _railBtn(IconData icon, {VoidCallback? onTap, Color color = _cream, String? count, String? semantic}) {
+  Widget _railBtn(
+    IconData icon, {
+    VoidCallback? onTap,
+    Color color = _cream,
+    String? count,
+    String? semantic,
+  }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1222,12 +1634,28 @@ class _ShopSlide extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
-            child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 23, color: color, semanticLabel: semantic)),
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Icon(
+                icon,
+                size: 23,
+                color: color,
+                semanticLabel: semantic,
+              ),
+            ),
           ),
         ),
         if (count != null) ...[
           const SizedBox(height: 4),
-          Text(count, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _cream70)),
+          Text(
+            count,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: _cream70,
+            ),
+          ),
         ],
       ],
     );

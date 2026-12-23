@@ -24,9 +24,9 @@ class _WizardStep {
 }
 
 const _steps = <_WizardStep>[
-  _WizardStep('category', 'Категория', 'Раздел', 'Выберите раздел — от него зависят параметры объявления.', Icons.grid_view_rounded),
-  _WizardStep('photos', 'Фотографии', 'Фото', 'Добавьте фотографии и, при желании, видео.', Icons.camera_alt_outlined),
   _WizardStep('content', 'Название и описание', 'Описание', 'Расскажите о товаре так, чтобы его было легко найти.', Icons.description_outlined),
+  _WizardStep('category', 'Категория', 'Раздел', 'ИИ предложит раздел по тексту, но выбрать можно любой.', Icons.grid_view_rounded),
+  _WizardStep('photos', 'Фотографии', 'Фото', 'Добавьте фотографии и, при желании, видео.', Icons.camera_alt_outlined),
   _WizardStep('details', 'Характеристики и цена', 'Цена', 'Заполните параметры категории и укажите стоимость.', Icons.sell_outlined),
   _WizardStep('contacts', 'Город и контакты', 'Контакты', 'Покупатели увидят ваш город и способ связи.', Icons.location_on_outlined),
   _WizardStep('review', 'Проверка', 'Публикация', 'Проверьте объявление перед отправкой на модерацию.', Icons.visibility_outlined),
