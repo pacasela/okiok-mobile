@@ -952,7 +952,7 @@ class _ShopsViewerState extends State<_ShopsViewer> {
               child: Row(
                 children: [
                   _circleBtn(
-                    Icons.close_rounded,
+                    Icons.arrow_back_rounded,
                     () => Navigator.of(context).maybePop(),
                   ),
                   Expanded(

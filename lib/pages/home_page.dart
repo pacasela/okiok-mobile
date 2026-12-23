@@ -217,14 +217,17 @@ class _ShopsCarouselState extends State<_ShopsCarousel> {
               scrollDirection: Axis.horizontal,
               clipBehavior: Clip.none,
               padding: const EdgeInsets.only(top: 4, bottom: 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var i = 0; i < count; i++) ...[
-                    if (i > 0) const SizedBox(width: gap),
-                    SizedBox(width: itemWidth, child: ShopStoreCard(company: widget.companies[i], layout: 'carousel')),
+              // Одинаковая высота карточек магазинов в одном ряду.
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < count; i++) ...[
+                      if (i > 0) const SizedBox(width: gap),
+                      SizedBox(width: itemWidth, child: ShopStoreCard(company: widget.companies[i], layout: 'carousel')),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
             if (count > 1 && maxExtent > 0) ...[

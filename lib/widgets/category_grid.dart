@@ -59,7 +59,9 @@ class _CategoryTile extends StatelessWidget {
       child: InkWell(
         onTap: () => Navigator.of(context).pushNamed('/category/${category.slug}', arguments: {'title': category.name}),
         child: Container(
-          constraints: BoxConstraints(minHeight: compact ? 88 : 76),
+          // Фиксированная высота: иначе плитки с названием в 1 и 2 строки
+          // получались разного размера и сетка выглядела «кривой».
+          height: compact ? 92 : 84,
           padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 4),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
