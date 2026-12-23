@@ -154,6 +154,16 @@ class _ShopVideoPlayerState extends State<ShopVideoPlayer> {
           fit: StackFit.expand,
           children: [
             _video(controller, value),
+            if (value.isBuffering)
+              const IgnorePointer(
+                child: Center(
+                  child: SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: CircularProgressIndicator(strokeWidth: 2.4, color: _gold),
+                  ),
+                ),
+              ),
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -184,7 +194,10 @@ class _ShopVideoPlayerState extends State<ShopVideoPlayer> {
               left: 0,
               right: 0,
               bottom: MediaQuery.paddingOf(context).bottom,
-              child: _ProgressBar(value: value),
+              child: _ProgressBar(
+                value: value,
+                onSeek: (position) => unawaited(controller.seekTo(position)),
+              ),
             ),
           ],
         );
@@ -214,9 +227,10 @@ class _ShopVideoPlayerState extends State<ShopVideoPlayer> {
 }
 
 class _ProgressBar extends StatelessWidget {
-  const _ProgressBar({required this.value});
+  const _ProgressBar({required this.value, required this.onSeek});
 
   final VideoPlayerValue value;
+  final ValueChanged<Duration> onSeek;
 
   @override
   Widget build(BuildContext context) {
@@ -224,13 +238,33 @@ class _ProgressBar extends StatelessWidget {
     final progress = total <= 0
         ? 0.0
         : (value.position.inMilliseconds / total).clamp(0.0, 1.0);
-    return SizedBox(
-      height: 3,
-      child: LinearProgressIndicator(
-        value: progress,
-        backgroundColor: Colors.white24,
-        valueColor: const AlwaysStoppedAnimation<Color>(_gold),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        void seekTo(double dx) {
+          if (total <= 0 || constraints.maxWidth <= 0) return;
+          final ratio = (dx / constraints.maxWidth).clamp(0.0, 1.0);
+          onSeek(Duration(milliseconds: (total * ratio).round()));
+        }
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) => seekTo(d.localPosition.dx),
+          onHorizontalDragUpdate: (d) => seekTo(d.localPosition.dx),
+          child: SizedBox(
+            height: 18,
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                Container(height: 3, color: Colors.white24),
+                FractionallySizedBox(
+                  widthFactor: progress,
+                  child: Container(height: 3, color: _gold),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
