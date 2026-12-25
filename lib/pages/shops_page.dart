@@ -6,10 +6,12 @@ import 'package:provider/provider.dart';
 
 import '../core/app_config.dart';
 import '../core/formatters.dart';
+import '../core/motion.dart';
 import '../data/api_client.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/oki_motion.dart';
 import '../widgets/shop_comments_sheet.dart';
 import '../widgets/shop_video_player.dart';
 
@@ -930,6 +932,7 @@ class _ShopsViewerState extends State<_ShopsViewer> {
                   onShare: () => _share(item),
                   onMessage: () => _messageSeller(item),
                   onAuthor: () => _openAuthor(item),
+                  likeMotion: state.likeMotion,
                   onReport: () => _reportStory(item),
                   onProduct: () {
                     final slug = item.productSlug.isNotEmpty
@@ -966,31 +969,23 @@ class _ShopsViewerState extends State<_ShopsViewer> {
                     () => Navigator.of(context).maybePop(),
                   ),
                   Expanded(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: _tabBtn(
-                              'Для вас',
-                              widget.tab == 'foryou',
-                              () => widget.onTab('foryou'),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: _tabBtn(
-                              'Подписки',
-                              widget.tab == 'following',
-                              () => widget.onTab('following'),
-                            ),
-                          ),
-                        ),
-                      ],
+                    child: Center(
+                      child: OkiSegmentedTabs(
+                        tabs: const [
+                          OkiMotionTab('foryou', 'Для вас', icon: Icons.play_arrow_rounded),
+                          OkiMotionTab('following', 'Подписки', icon: Icons.people_rounded),
+                        ],
+                        value: widget.tab,
+                        onChanged: widget.onTab,
+                        variant: state.tabMotion,
+                        height: 38,
+                        compact: true,
+                        trackColor: const Color(0x66000000),
+                        indicatorColor: _gold,
+                        activeColor: _ink,
+                        inactiveColor: _cream,
+                        fontSize: 13.5,
+                      ),
                     ),
                   ),
                   Stack(
@@ -1074,38 +1069,6 @@ class _ShopsViewerState extends State<_ShopsViewer> {
     );
   }
 
-  Widget _tabBtn(String label, bool active, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: active ? _cream : _cream50,
-              ),
-            ),
-            const SizedBox(height: 4),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              width: active ? 24 : 0,
-              height: 2.5,
-              decoration: BoxDecoration(
-                color: _gold,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _FeedMessage extends StatelessWidget {
@@ -1196,6 +1159,7 @@ class _ShopSlide extends StatelessWidget {
     required this.onAuthor,
     required this.onReport,
     required this.onProduct,
+    required this.likeMotion,
   });
 
   final ShopFeedItem item;
@@ -1210,6 +1174,7 @@ class _ShopSlide extends StatelessWidget {
   final VoidCallback onAuthor;
   final VoidCallback onReport;
   final VoidCallback onProduct;
+  final OkiLikeMotionVariant likeMotion;
 
   @override
   Widget build(BuildContext context) {
@@ -1262,14 +1227,18 @@ class _ShopSlide extends StatelessWidget {
                   onFollow: canFollow ? onFollow : null,
                 ),
                 const SizedBox(height: 14),
-                _railBtn(
-                  item.liked
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
-                  onTap: onLike,
-                  color: item.liked ? const Color(0xFFFF5A6E) : _cream,
-                  count: formatNumber(item.likes),
-                  semantic: 'Нравится',
+                OkiLikeReaction(
+                  liked: item.liked,
+                  variant: likeMotion,
+                  child: _railBtn(
+                    item.liked
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    onTap: onLike,
+                    color: item.liked ? const Color(0xFFFF5A6E) : _cream,
+                    count: formatNumber(item.likes),
+                    semantic: 'Нравится',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 _railBtn(

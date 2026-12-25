@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/formatters.dart';
+import '../core/motion.dart';
 import '../core/rustore_review.dart';
 import '../data/api_client.dart';
 import '../data/models.dart';
@@ -44,6 +45,10 @@ class AppState extends ChangeNotifier {
   // ── Настройки интерфейса ──
   ThemeVariant _theme = ThemeVariant.light;
   ThemeVariant get theme => _theme;
+  OkiTabMotionVariant _tabMotion = OkiTabMotionVariant.morph;
+  OkiTabMotionVariant get tabMotion => _tabMotion;
+  OkiLikeMotionVariant _likeMotion = OkiLikeMotionVariant.heartPop;
+  OkiLikeMotionVariant get likeMotion => _likeMotion;
   String _city = '';
   String get city => _city;
   List<String> cities = const [];
@@ -237,6 +242,8 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     _theme = ThemeVariantX.fromId(_prefs!.getString('board_theme'));
+    _tabMotion = OkiTabMotionVariantX.fromId(_prefs!.getString('okiok_tab_motion'));
+    _likeMotion = OkiLikeMotionVariantX.fromId(_prefs!.getString('okiok_like_motion'));
     _city = _prefs!.getString('board_city') ?? '';
     token = _prefs!.getString('board_token');
     api.token = token;
@@ -397,6 +404,20 @@ class AppState extends ChangeNotifier {
     if (_theme == variant) return;
     _theme = variant;
     _prefs?.setString('board_theme', variant.id);
+    notifyListeners();
+  }
+
+  void setTabMotion(OkiTabMotionVariant variant) {
+    if (_tabMotion == variant) return;
+    _tabMotion = variant;
+    _prefs?.setString('okiok_tab_motion', variant.id);
+    notifyListeners();
+  }
+
+  void setLikeMotion(OkiLikeMotionVariant variant) {
+    if (_likeMotion == variant) return;
+    _likeMotion = variant;
+    _prefs?.setString('okiok_like_motion', variant.id);
     notifyListeners();
   }
 

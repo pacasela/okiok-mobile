@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/formatters.dart';
+import '../core/motion.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'oki_motion.dart';
 
 /// Шапка приложения — мобильная версия `Header.tsx`:
 /// 64px, бренд слева, справа иконки: поиск, уведомления (для авторизованных),
@@ -379,6 +381,10 @@ class _ProfileSheet extends StatelessWidget {
                   Navigator.of(context).pop();
                   showThemeSheet(context);
                 }),
+                item(icon: Icons.animation_outlined, title: 'Анимации', subtitle: state.tabMotion.label, onTap: () {
+                  Navigator.of(context).pop();
+                  showMotionSheet(context);
+                }),
                 item(icon: Icons.sell_outlined, title: 'Тарифы и продвижение', onTap: () => go('/pricing')),
                 item(icon: Icons.support_agent_rounded, title: 'Поддержка', onTap: () => go('/contacts')),
                 Divider(height: 1, color: c.outline.withValues(alpha: 0.4)),
@@ -423,6 +429,10 @@ class _ProfileSheet extends StatelessWidget {
                 item(icon: Icons.palette_outlined, title: 'Цветовая тема', subtitle: state.theme.label, onTap: () {
                   Navigator.of(context).pop();
                   showThemeSheet(context);
+                }),
+                item(icon: Icons.animation_outlined, title: 'Анимации', subtitle: state.tabMotion.label, onTap: () {
+                  Navigator.of(context).pop();
+                  showMotionSheet(context);
                 }),
                 item(icon: Icons.sell_outlined, title: 'Тарифы и продвижение', onTap: () => go('/pricing')),
                 item(icon: Icons.storefront_outlined, title: 'Магазины', onTap: () => go('/stores')),
@@ -481,6 +491,209 @@ Future<void> showThemeSheet(BuildContext context) {
       );
     },
   );
+}
+
+/// Выбор анимационных вариантов (вкладки и реакция «Нравится»).
+/// Варианты применяются сразу и сохраняются между запусками.
+Future<void> showMotionSheet(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (ctx) {
+      final c = ctx.oki;
+      final state = ctx.watch<AppState>();
+      return Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.88),
+        decoration: BoxDecoration(
+          color: c.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: c.outline, borderRadius: BorderRadius.circular(4)))),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Icon(Icons.animation_outlined, color: c.primary, size: 22),
+                          const SizedBox(width: 9),
+                          Text('Анимации', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: c.text)),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text('Живой предпросмотр и выбор вариантов для вкладок и лайков.', style: TextStyle(fontSize: 12.5, color: c.muted)),
+                      const SizedBox(height: 14),
+                      _MotionPreview(),
+                      const SizedBox(height: 16),
+                      Text('Анимация вкладок', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: c.text)),
+                      const SizedBox(height: 8),
+                      for (final variant in OkiTabMotionVariant.values) ...[
+                        _MotionOption(
+                          label: variant.label,
+                          description: variant.description,
+                          selected: state.tabMotion == variant,
+                          onTap: () => state.setTabMotion(variant),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      const SizedBox(height: 8),
+                      Text('Реакция «Нравится»', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: c.text)),
+                      const SizedBox(height: 8),
+                      for (final variant in OkiLikeMotionVariant.values) ...[
+                        _MotionOption(
+                          label: variant.label,
+                          description: variant.description,
+                          selected: state.likeMotion == variant,
+                          onTap: () => state.setLikeMotion(variant),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+        ),
+      );
+    },
+  );
+}
+
+/// Живой предпросмотр выбранных вариантов анимации.
+class _MotionPreview extends StatefulWidget {
+  const _MotionPreview();
+
+  @override
+  State<_MotionPreview> createState() => _MotionPreviewState();
+}
+
+class _MotionPreviewState extends State<_MotionPreview> {
+  String _tab = 'foryou';
+  bool _liked = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    final state = context.watch<AppState>();
+    return OkiCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Предпросмотр', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c.muted)),
+          const SizedBox(height: 10),
+          OkiSegmentedTabs(
+            tabs: const [
+              OkiMotionTab('foryou', 'Для вас', icon: Icons.play_arrow_rounded),
+              OkiMotionTab('following', 'Подписки', icon: Icons.people_rounded),
+            ],
+            value: _tab,
+            onChanged: (v) => setState(() => _tab = v),
+            variant: state.tabMotion,
+            height: 44,
+          ),
+          const SizedBox(height: 14),
+          Center(
+            child: OkiLikeReaction(
+              liked: _liked,
+              variant: state.likeMotion,
+              child: InkWell(
+                onTap: () => setState(() => _liked = !_liked),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: _liked ? c.error.withValues(alpha: 0.12) : c.low,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: _liked ? c.error : c.outline),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        size: 20,
+                        color: _liked ? c.error : c.muted,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          _liked ? 'Нравится' : 'Нажмите на сердечко',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _liked ? c.error : c.text),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MotionOption extends StatelessWidget {
+  const _MotionOption({
+    required this.label,
+    required this.description,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final String description;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    return Material(
+      color: selected ? c.primaryContainer : c.low,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: selected ? c.primary : c.outline),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text)),
+                    const SizedBox(height: 2),
+                    Text(description, style: TextStyle(fontSize: 11.5, color: c.muted)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
+                size: 19,
+                color: selected ? c.primary : c.muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ThemeOption extends StatelessWidget {
