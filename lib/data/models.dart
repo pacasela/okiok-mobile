@@ -1,3 +1,4 @@
+import '../core/app_config.dart';
 import '../core/formatters.dart';
 
 /// Категория каталога (`Category` из `src/lib/types.ts`).
@@ -539,6 +540,12 @@ class Conversation {
     this.listingImage,
     this.buyerId,
     this.sellerId,
+    this.categoryName,
+    this.listingSlug,
+    this.listingPrice,
+    this.listingCurrency = 'RUB',
+    this.otherUserId,
+    this.subject,
   });
 
   final String id;
@@ -554,22 +561,79 @@ class Conversation {
   final String? listingImage;
   final String? buyerId;
   final String? sellerId;
+  final String? categoryName;
+  final String? listingSlug;
+  final num? listingPrice;
+  final String listingCurrency;
+  final String? otherUserId;
+  final String? subject;
 
   factory Conversation.fromJson(Map<String, dynamic> j) {
+    final listing = j['listing'] is Map ? Map<String, dynamic>.from(j['listing'] as Map) : null;
+    final other = j['other_participant'] is Map
+        ? Map<String, dynamic>.from(j['other_participant'] as Map)
+        : null;
     return Conversation(
       id: '${j['id'] ?? ''}',
-      title: (j['title'] ?? j['name'] ?? j['other_name'] ?? 'Диалог').toString(),
-      avatar: nonEmpty(j['avatar'] ?? j['other_avatar']),
+      title: (j['title'] ?? j['name'] ?? j['other_name'] ?? other?['name'] ?? 'Диалог').toString(),
+      avatar: nonEmpty(j['avatar'] ?? j['other_avatar'] ?? other?['avatar']),
       preview: (j['last_message'] ?? j['preview'] ?? j['last_message_text'] ?? '').toString(),
       unreadCount: asInt(j['unread_count'] ?? j['unread']),
       updatedAt: nonEmpty(j['updated_at'] ?? j['last_message_at'] ?? j['created_at']),
       isSupport: asBool(j['is_support']) || j['type'] == 'support',
       isOnline: asBool(j['is_online'] ?? j['online']),
-      listingId: nonEmpty(j['listing_id'] ?? j['listing']?['id']),
-      listingTitle: nonEmpty(j['listing_title'] ?? j['listing']?['title']),
-      listingImage: nonEmpty(j['listing_image'] ?? j['listing']?['image']),
+      listingId: nonEmpty(j['listing_id'] ?? listing?['id']),
+      listingTitle: nonEmpty(j['listing_title'] ?? listing?['title']),
+      listingImage: nonEmpty(j['listing_image'] ?? listing?['image'] ?? (listing?['images'] is List && (listing?['images'] as List).isNotEmpty ? (listing?['images'] as List).first : null)),
       buyerId: nonEmpty(j['buyer_id']),
       sellerId: nonEmpty(j['seller_id']),
+      categoryName: nonEmpty(j['category_name'] ?? listing?['category_name']),
+      listingSlug: nonEmpty(j['listing_slug'] ?? listing?['slug']),
+      listingPrice: listing != null ? asDouble(listing['price'], 0) : null,
+      listingCurrency: (listing?['currency'] ?? 'RUB').toString(),
+      otherUserId: nonEmpty(other?['id']),
+      subject: nonEmpty(j['subject']),
+    );
+  }
+}
+
+/// Вложение сообщения (`attachments` из `/api/conversations/:id/messages`).
+/// Приватные файлы приходят как `/api/conversations/attachments/<uuid>` —
+/// запрос к ним обязан нести Bearer-токен (OkiImage делает это автоматически).
+class ChatAttachment {
+  const ChatAttachment({
+    required this.id,
+    required this.filePath,
+    this.fileName = '',
+    this.mimeType = '',
+    this.size = 0,
+    this.durationSeconds,
+  });
+
+  final String id;
+  final String filePath;
+  final String fileName;
+  final String mimeType;
+  final int size;
+  final int? durationSeconds;
+
+  String get url => filePath.startsWith('http://') || filePath.startsWith('https://')
+      ? filePath
+      : AppConfig.absolute(filePath);
+
+  bool get isImage => mimeType.startsWith('image/') || RegExp(r'\.(png|jpe?g|gif|webp|bmp)$', caseSensitive: false).hasMatch(fileName);
+  bool get isAudio => mimeType.startsWith('audio/') || RegExp(r'\.(m4a|mp3|ogg|oga|wav|aac|flac|weba)$', caseSensitive: false).hasMatch(fileName);
+  bool get isVoice => durationSeconds != null && durationSeconds! > 0 && isAudio;
+
+  factory ChatAttachment.fromJson(Map<String, dynamic> j) {
+    final path = nonEmpty(j['file_path'] ?? j['url'] ?? j['file_url']) ?? '';
+    return ChatAttachment(
+      id: '${j['id'] ?? ''}',
+      filePath: path,
+      fileName: (j['file_name'] ?? '').toString(),
+      mimeType: (j['mime_type'] ?? '').toString(),
+      size: asInt(j['size']),
+      durationSeconds: j['duration_seconds'] == null ? null : asInt(j['duration_seconds']),
     );
   }
 }
@@ -582,6 +646,11 @@ class ChatMessage {
     this.createdAt,
     this.image,
     this.isRead = true,
+    this.readAt,
+    this.isAi = false,
+    this.senderName,
+    this.senderAvatar,
+    this.attachments = const [],
   });
 
   final String id;
@@ -590,21 +659,30 @@ class ChatMessage {
   final String? createdAt;
   final String? image;
   final bool isRead;
+  final String? readAt;
+  final bool isAi;
+  final String? senderName;
+  final String? senderAvatar;
+  final List<ChatAttachment> attachments;
+
+  bool get hasReadReceipt => isMine && readAt != null;
+  bool get hasVoice => attachments.any((a) => a.isVoice);
 
   factory ChatMessage.fromJson(Map<String, dynamic> j, {String? currentUserId}) {
     final sender = (j['sender_id'] ?? j['user_id'] ?? j['from_user_id'])?.toString();
     final mine = j['is_mine'] != null ? asBool(j['is_mine']) : (currentUserId != null && sender == currentUserId);
+    final raw = j['attachments'];
+    final attachments = <ChatAttachment>[];
+    if (raw is List) {
+      for (final a in raw) {
+        if (a is Map) attachments.add(ChatAttachment.fromJson(Map<String, dynamic>.from(a)));
+      }
+    }
     String? attachmentImage;
-    final attachments = j['attachments'];
-    if (attachments is List) {
-      for (final a in attachments) {
-        if (a is! Map) continue;
-        final mime = (a['mime_type'] ?? '').toString();
-        final url = nonEmpty(a['url'] ?? a['file_url']);
-        if (url != null && (mime.isEmpty || mime.startsWith('image/'))) {
-          attachmentImage = url;
-          break;
-        }
+    for (final a in attachments) {
+      if (a.isImage) {
+        attachmentImage = a.filePath;
+        break;
       }
     }
     return ChatMessage(
@@ -613,7 +691,12 @@ class ChatMessage {
       isMine: mine,
       createdAt: nonEmpty(j['created_at'] ?? j['sent_at']),
       image: nonEmpty(j['image'] ?? j['image_url']) ?? attachmentImage,
-      isRead: j['is_read'] != null ? asBool(j['is_read']) : true,
+      isRead: j['is_read'] != null ? asBool(j['is_read']) : (j['read_at'] != null || !mine),
+      readAt: nonEmpty(j['read_at']),
+      isAi: asBool(j['is_ai']),
+      senderName: nonEmpty(j['sender_name']),
+      senderAvatar: nonEmpty(j['sender_avatar']),
+      attachments: attachments,
     );
   }
 }

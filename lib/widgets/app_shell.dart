@@ -67,6 +67,7 @@ class OkiSubPage extends StatelessWidget {
     this.activePath = '',
     this.bottomBar,
     this.subtitle,
+    this.onBack,
   });
 
   final String title;
@@ -76,6 +77,7 @@ class OkiSubPage extends StatelessWidget {
   final bool showBottomNav;
   final String activePath;
   final Widget? bottomBar;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +86,7 @@ class OkiSubPage extends StatelessWidget {
         bottom: false,
         child: Column(
           children: [
-            _SubHeader(title: title, subtitle: subtitle, actions: actions),
+            _SubHeader(title: title, subtitle: subtitle, actions: actions, onBack: onBack),
             Expanded(child: child),
           ],
         ),
@@ -105,11 +107,12 @@ class OkiSubPage extends StatelessWidget {
 }
 
 class _SubHeader extends StatelessWidget {
-  const _SubHeader({required this.title, this.subtitle, this.actions});
+  const _SubHeader({required this.title, this.subtitle, this.actions, this.onBack});
 
   final String title;
   final String? subtitle;
   final List<Widget>? actions;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -123,7 +126,7 @@ class _SubHeader extends StatelessWidget {
       child: Row(
         children: [
           IconButton(
-            onPressed: () {
+            onPressed: onBack ?? () {
               final nav = Navigator.of(context);
               if (nav.canPop()) {
                 nav.pop();

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -83,6 +85,12 @@ class AppState extends ChangeNotifier {
   bool conversationsLoaded = false;
   final Map<String, List<ChatMessage>> _messages = {};
   int get unreadMessagesCount => conversations.fold(0, (sum, c) => sum + c.unreadCount);
+
+  /// WebSocket-соединение для реального времени (new_message / updated / deleted).
+  io.WebSocket? _ws;
+  Timer? _wsReconnect;
+  int _wsAttempt = 0;
+  String? _activeConversationId;
 
   // ── Уведомления ──
   List<AppNotification> notifications = const [];
@@ -248,6 +256,7 @@ class AppState extends ChangeNotifier {
       final me = await api.me();
       if (me.isNotEmpty && me['id'] != null) {
         user = User.fromJson(me);
+        connectWs();
         notifyListeners();
         await _syncUserContent();
       }
@@ -259,6 +268,7 @@ class AppState extends ChangeNotifier {
         token = null;
         user = null;
         api.token = null;
+        disconnectWs();
         await _prefs?.remove('board_token');
         notifyListeners();
       }
@@ -737,6 +747,7 @@ class AppState extends ChangeNotifier {
     pendingEmail = null;
     _pendingPassword = null;
     await _prefs?.setString('board_token', t);
+    connectWs();
     await _syncUserContent();
     notifyListeners();
   }
@@ -760,6 +771,7 @@ class AppState extends ChangeNotifier {
     token = null;
     user = null;
     api.token = null;
+    disconnectWs();
     conversations = const [];
     conversationsLoaded = false;
     _messages.clear();
@@ -869,12 +881,53 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Полные данные диалога (`listing.category_name`, `listing.slug`, ...).
+  Future<Conversation?> loadConversation(String id) async {
+    try {
+      final row = await api.fetchConversation(id);
+      final conv = Conversation.fromJson(row);
+      final idx = conversations.indexWhere((c) => c.id == conv.id);
+      if (idx >= 0) {
+        conversations = List<Conversation>.of(conversations)..[idx] = conv;
+      } else {
+        conversations = [conv, ...conversations];
+      }
+      notifyListeners();
+      return conv;
+    } catch (_) {
+      return conversationById(id);
+    }
+  }
+
+  List<Map<String, dynamic>> quickMessages = const [];
+
+  Future<void> loadQuickMessages() async {
+    try {
+      quickMessages = await api.fetchQuickMessages();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> editMessage(String conversationId, String messageId, String text) async {
+    final row = await api.editMessage(conversationId, messageId, text);
+    final msg = ChatMessage.fromJson(row, currentUserId: user?.id);
+    _messages[conversationId] = messagesOf(conversationId).map((m) => m.id == messageId ? msg : m).toList();
+    notifyListeners();
+  }
+
+  Future<void> deleteMessage(String conversationId, String messageId) async {
+    await api.deleteMessage(conversationId, messageId);
+    _messages[conversationId] = messagesOf(conversationId).where((m) => m.id != messageId).toList();
+    notifyListeners();
+  }
+
   Future<void> sendMessage(
     String conversationId,
     String text, {
     List<int>? fileBytes,
     String? fileName,
     String? fileMime,
+    int? durationSeconds,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty && fileBytes == null) return;
@@ -886,6 +939,7 @@ class AppState extends ChangeNotifier {
             bytes: fileBytes,
             filename: fileName ?? 'file',
             mimeType: fileMime,
+            durationSeconds: durationSeconds,
           )
         : await api.sendMessage(conversationId, trimmed);
     final msg = row['id'] != null
@@ -898,7 +952,8 @@ class AppState extends ChangeNotifier {
           );
     final list = List<ChatMessage>.of(messagesOf(conversationId))..add(msg);
     _messages[conversationId] = list;
-    conversations = conversations.map((c) => c.id == conversationId ? c.copyWith(preview: trimmed, updatedAt: msg.createdAt) : c).toList();
+    final preview = trimmed.isNotEmpty ? trimmed : (msg.hasVoice ? 'Голосовое сообщение' : (msg.attachments.isNotEmpty ? 'Вложение' : ''));
+    conversations = conversations.map((c) => c.id == conversationId ? c.copyWith(preview: preview, updatedAt: msg.createdAt) : c).toList();
     notifyListeners();
   }
 
@@ -914,6 +969,130 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     if (isAuthed) {
       unawaited(api.markConversationRead(id));
+    }
+  }
+
+  // ─────────────────────────────── WebSocket ───────────────────────────────
+
+  /// Адрес WS выводим из API_BASE_URL: `https://okiok.ru/api` → `wss://okiok.ru/ws`.
+  String? get _wsUrl {
+    final uri = Uri.tryParse(api.baseUrl);
+    if (uri == null || uri.host.isEmpty) return null;
+    final scheme = uri.scheme == 'https' ? 'wss' : 'ws';
+    final port = uri.hasPort ? ':${uri.port}' : '';
+    return '$scheme://${uri.host}$port/ws';
+  }
+
+  void connectWs() {
+    if (!isAuthed || token == null) return;
+    if (_ws != null || _wsReconnect?.isActive == true) return;
+    final url = _wsUrl;
+    if (url == null) return;
+    // Токен передаём в Sec-WebSocket-Protocol, а не в query-строке:
+    // сервер.accept только такой способ в проде.
+    io.WebSocket.connect(url, protocols: ['access_token.$token']).then((socket) {
+      if (!isAuthed || token == null) {
+        socket.close();
+        return;
+      }
+      _ws = socket;
+      _wsAttempt = 0;
+      _wsSend({'type': 'subscribe', 'channel': 'user', 'id': user?.id});
+      if (_activeConversationId != null) _wsJoinConversation(_activeConversationId!);
+      socket.listen(
+        (raw) => _onWsMessage(raw.toString()),
+        onError: (_) => _scheduleWsReconnect(),
+        onDone: () {
+          if (identical(_ws, socket)) _ws = null;
+          _scheduleWsReconnect();
+        },
+        cancelOnError: true,
+      );
+    }).catchError((_) => _scheduleWsReconnect());
+  }
+
+  void _scheduleWsReconnect() {
+    _ws = null;
+    if (!isAuthed || token == null) return;
+    _wsAttempt = (_wsAttempt + 1).clamp(1, 6);
+    _wsReconnect?.cancel();
+    _wsReconnect = Timer(Duration(seconds: 1 << (_wsAttempt - 1)), connectWs);
+  }
+
+  void disconnectWs() {
+    _wsReconnect?.cancel();
+    _wsReconnect = null;
+    _ws?.close();
+    _ws = null;
+    _activeConversationId = null;
+  }
+
+  void _wsSend(Map<String, dynamic> data) {
+    final ws = _ws;
+    if (ws == null) return;
+    try {
+      ws.add(jsonEncode(data));
+    } catch (_) {}
+  }
+
+  void _wsJoinConversation(String id) {
+    _wsSend({'type': 'subscribe', 'channel': 'conversation', 'id': id});
+  }
+
+  void _wsLeaveConversation(String id) {
+    _wsSend({'type': 'unsubscribe', 'channel': 'conversation', 'id': id});
+  }
+
+  /// Экран чата вызывает при открытии/закрытии: WS подписывается только
+  /// на текущий диалог, не держа все комнаты сразу.
+  void setActiveConversation(String? id) {
+    final prev = _activeConversationId;
+    if (prev == id) return;
+    _activeConversationId = id;
+    if (prev != null) _wsLeaveConversation(prev);
+    if (id != null) _wsJoinConversation(id);
+  }
+
+  void _onWsMessage(String raw) {
+    Map<String, dynamic> data;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      data = Map<String, dynamic>.from(decoded);
+    } catch (_) {
+      return;
+    }
+    final type = data['type'] ?? '';
+    final convId = (data['conversationId'] ?? '').toString();
+    if (convId.isEmpty) return;
+    final uid = user?.id;
+    if (type == 'new_message' && data['message'] is Map) {
+      final msg = ChatMessage.fromJson(Map<String, dynamic>.from(data['message'] as Map), currentUserId: uid);
+      final list = List<ChatMessage>.of(messagesOf(convId));
+      if (!list.any((m) => m.id == msg.id)) {
+        list.add(msg);
+        _messages[convId] = list;
+        final fromOther = msg.senderName != null || !msg.isMine;
+        conversations = conversations.map((c) => c.id == convId
+            ? c.copyWith(
+                preview: msg.text.isNotEmpty ? msg.text : (msg.hasVoice ? 'Голосовое сообщение' : 'Вложение'),
+                updatedAt: msg.createdAt,
+                unreadCount: fromOther && _activeConversationId != convId ? c.unreadCount + 1 : c.unreadCount,
+              )
+            : c).toList();
+        if (fromOther && _activeConversationId == convId) {
+          unawaited(api.markConversationRead(convId));
+        }
+        notifyListeners();
+      }
+    } else if (type == 'message_updated' && data['message'] is Map) {
+      final msg = ChatMessage.fromJson(Map<String, dynamic>.from(data['message'] as Map), currentUserId: uid);
+      _messages[convId] = messagesOf(convId).map((m) => m.id == msg.id ? msg : m).toList();
+      notifyListeners();
+    } else if (type == 'message_deleted') {
+      final id = (data['messageId'] ?? '').toString();
+      _messages[convId] = messagesOf(convId).where((m) => m.id != id).toList();
+      notifyListeners();
     }
   }
 
@@ -1255,6 +1434,9 @@ extension ConversationCopy on Conversation {
         isSupport: isSupport, isOnline: isOnline, listingId: listingId,
         listingTitle: listingTitle, listingImage: listingImage,
         buyerId: buyerId, sellerId: sellerId,
+        categoryName: categoryName, listingSlug: listingSlug,
+        listingPrice: listingPrice, listingCurrency: listingCurrency,
+        otherUserId: otherUserId, subject: subject,
       );
 }
 

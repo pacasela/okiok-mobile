@@ -278,6 +278,17 @@ class ApiClient {
     await send('DELETE', '/companies/${Uri.encodeComponent(id)}/subscribe');
   }
 
+  /// `GET /profiles/:id` — карточка продавца (+ subscribers_count, subscribed).
+  Future<Map<String, dynamic>> fetchProfile(String id) async =>
+      asMap(await send('GET', '/profiles/${Uri.encodeComponent(id)}'));
+
+  /// `POST /profiles/:id/subscribe` — подписка на пользователя (миграция 136).
+  Future<Map<String, dynamic>> subscribeUser(String id) async =>
+      asMap(await send('POST', '/profiles/${Uri.encodeComponent(id)}/subscribe', body: const {}));
+
+  Future<Map<String, dynamic>> unsubscribeUser(String id) async =>
+      asMap(await send('DELETE', '/profiles/${Uri.encodeComponent(id)}/subscribe'));
+
   Future<Map<String, dynamic>?> fetchCompanyBySlug(String slug) async {
     final json = await send('GET', '/companies/${Uri.encodeComponent(slug)}');
     final map = asMap(json is Map && json['data'] is Map ? json['data'] : json);
@@ -425,10 +436,62 @@ class ApiClient {
   Future<List<Map<String, dynamic>>> fetchConversations() async =>
       asList(await send('GET', '/conversations'));
 
+  /// Полные данные диалога (включая `listing.category_name` для быстрых ответов).
+  Future<Map<String, dynamic>> fetchConversation(String conversationId) async {
+    final json = await send('GET', '/conversations/${Uri.encodeComponent(conversationId)}');
+    final map = asMap(json);
+    return map['conversation'] is Map ? asMap(map['conversation']) : map;
+  }
+
   Future<List<Map<String, dynamic>>> fetchMessages(String conversationId) async {
     final json = await send('GET', '/conversations/$conversationId/messages');
     if (json is Map && json['messages'] is List) return asList(json['messages']);
     return asList(json);
+  }
+
+  /// `GET /api/quick-messages` — шаблоны поддержки.
+  Future<List<Map<String, dynamic>>> fetchQuickMessages() async {
+    final json = await send('GET', '/quick-messages');
+    if (json is Map && json['quickMessages'] is List) return asList(json['quickMessages']);
+    return asList(json);
+  }
+
+  Future<Map<String, dynamic>> editMessage(String conversationId, String messageId, String text) async {
+    final json = await send(
+      'PATCH',
+      '/conversations/${Uri.encodeComponent(conversationId)}/messages/${Uri.encodeComponent(messageId)}',
+      body: {'body': text},
+    );
+    final map = asMap(json);
+    return map['message'] is Map ? asMap(map['message']) : map;
+  }
+
+  Future<void> deleteMessage(String conversationId, String messageId) async {
+    await send(
+      'DELETE',
+      '/conversations/${Uri.encodeComponent(conversationId)}/messages/${Uri.encodeComponent(messageId)}',
+    );
+  }
+
+  /// Скачать приватное вложение с Bearer-токеном (для документа/аудио).
+  Future<List<int>> fetchBytes(String path) async {
+    final uri = Uri.parse(path.startsWith('http') ? path : '${AppConfig.siteUrl}$path');
+    final request = http.Request('GET', uri);
+    if (token != null && token!.isNotEmpty) request.headers['Authorization'] = 'Bearer $token';
+    final streamed = await _http.send(request).timeout(const Duration(seconds: 20));
+    final res = await http.Response.fromStream(streamed);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiException(_decodeErrorMessage(res), statusCode: res.statusCode);
+    }
+    return res.bodyBytes;
+  }
+
+  String _decodeErrorMessage(http.Response res) {
+    try {
+      final m = jsonDecode(res.body);
+      if (m is Map && m['error'] != null) return m['error'].toString();
+    } catch (_) {}
+    return _defaultError(res.statusCode);
   }
 
   Future<Map<String, dynamic>> sendMessage(String conversationId, String text) async {
@@ -438,22 +501,32 @@ class ApiClient {
   }
 
   /// `POST /conversations/:id/messages` (multipart, поле `file`) — сообщение
-  /// с вложением, как `sendMessageWithAttachment` из веб-версии.
+  /// с вложением (картинка, документ, аудио или голосовое с длительностью).
   Future<Map<String, dynamic>> sendMessageWithAttachment(
     String conversationId, {
     String body = '',
     required List<int> bytes,
     required String filename,
     String? mimeType,
+    int? durationSeconds,
   }) async {
     final request = http.MultipartRequest('POST', _uri('/conversations/$conversationId/messages'));
     request.headers.addAll({for (final e in _headers.entries) if (e.key.toLowerCase() != 'content-type') e.key: e.value});
     request.fields['body'] = body;
+    if (durationSeconds != null && durationSeconds > 0) {
+      request.fields['duration_seconds'] = '${durationSeconds.clamp(1, 600)}';
+    }
+    http.MediaType? media;
+    if (mimeType != null && mimeType.isNotEmpty) {
+      try {
+        media = http.MediaType.parse(mimeType);
+      } catch (_) {}
+    }
     request.files.add(http.MultipartFile.fromBytes(
       'file',
       bytes,
       filename: filename.isEmpty ? 'file' : filename,
-      contentType: mimeType == null || mimeType.isEmpty ? null : http.MediaType.parse(mimeType),
+      contentType: media,
     ));
     try {
       final streamed = await _http.send(request).timeout(const Duration(seconds: 30));
@@ -891,6 +964,28 @@ class ApiClient {
       if (listingId != null) 'listing_id': listingId,
       if (seoSlug != null && seoSlug.isNotEmpty) 'seo_slug': seoSlug,
     }));
+  }
+
+  /// `GET /services/company/:companyId` — активные услуги компании и пакет.
+  Future<Map<String, dynamic>> fetchCompanyServices(String companyId) async =>
+      asMap(await send('GET', '/services/company/${Uri.encodeComponent(companyId)}'));
+
+  // ──────────────────────────────── AI-помощник ────────────────────────────────
+
+  /// `GET /companies/:id/ai-bot` — настройки, подписка и статистика.
+  Future<Map<String, dynamic>> fetchAiBot(String companyId) async =>
+      asMap(await send('GET', '/companies/${Uri.encodeComponent(companyId)}/ai-bot'));
+
+  /// `PATCH /companies/:id/ai-bot` — сохранить настройки (только владелец).
+  Future<Map<String, dynamic>> saveAiBot(String companyId, Map<String, dynamic> payload) async {
+    final map = asMap(await send('PATCH', '/companies/${Uri.encodeComponent(companyId)}/ai-bot', body: payload));
+    return map['bot'] is Map ? asMap(map['bot']) : map;
+  }
+
+  /// `POST /companies/:id/ai-bot/test` — пробный ответ модели (до 10/час).
+  Future<String> testAiBot(String companyId, String message) async {
+    final map = asMap(await send('POST', '/companies/${Uri.encodeComponent(companyId)}/ai-bot/test', body: {'message': message}));
+    return '${map['reply'] ?? ''}';
   }
 
   // ──────────────────────────────── Кошелёк и промокоды ────────────────────────────────

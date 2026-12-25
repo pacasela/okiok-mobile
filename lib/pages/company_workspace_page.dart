@@ -159,6 +159,7 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
       const CompanyWorkspaceSection('analytics', 'Аналитика', Icons.insights_outlined),
       if (owner) const CompanyWorkspaceSection('members', 'Сотрудники', Icons.group_outlined),
       if (owner) const CompanyWorkspaceSection('promo', 'Продвижение', Icons.campaign_outlined),
+      if (owner) const CompanyWorkspaceSection('ai', 'AI-помощник', Icons.smart_toy_outlined),
       const CompanyWorkspaceSection('notifications', 'Уведомления', Icons.notifications_none_rounded),
     ];
   }
@@ -691,6 +692,8 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
         return _membersSection(c);
       case 'promo':
         return _promoSection(c);
+      case 'ai':
+        return _AiBotPanel(companyId: _company?.id ?? '');
       case 'notifications':
         return _notificationsSection(c);
       default:
@@ -2625,6 +2628,451 @@ class _InviteMemberDialogState extends State<_InviteMemberDialog> {
               ? () => Navigator.of(context).pop({'email': _email.text.trim(), 'role': _role})
               : null,
           child: const Text('Пригласить'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Раздел «AI-помощник» кабинета компании (владелец):
+/// услуга `co_ai_bot`, настройки, статистика и тестовый чат с GigaChat.
+class _AiBotPanel extends StatefulWidget {
+  const _AiBotPanel({required this.companyId});
+
+  final String companyId;
+
+  @override
+  State<_AiBotPanel> createState() => _AiBotPanelState();
+}
+
+class _AiBotPanelState extends State<_AiBotPanel> {
+  static const _emptyBot = {
+    'enabled': false,
+    'name': 'AI-помощник',
+    'greeting': '',
+    'instructions': '',
+    'fallback': '',
+    'notify_owner': true,
+  };
+
+  final TextEditingController _name = TextEditingController();
+  final TextEditingController _greeting = TextEditingController();
+  final TextEditingController _instructions = TextEditingController();
+  final TextEditingController _fallback = TextEditingController();
+  final TextEditingController _testMsg = TextEditingController();
+
+  bool _loading = true;
+  bool _failed = false;
+  bool _buying = false;
+  bool _saving = false;
+  bool _testBusy = false;
+  Map<String, dynamic> _data = const {};
+  Map<String, dynamic> _bot = Map<String, dynamic>.from(_emptyBot);
+  final List<(bool, String)> _testLog = [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void didUpdateWidget(covariant _AiBotPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.companyId != widget.companyId) {
+      _testLog.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _greeting.dispose();
+    _instructions.dispose();
+    _fallback.dispose();
+    _testMsg.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final data = await context.read<AppState>().api.fetchAiBot(widget.companyId);
+      if (!mounted) return;
+      final bot = data['bot'] is Map ? Map<String, dynamic>.from(data['bot'] as Map) : <String, dynamic>{};
+      final merged = {..._emptyBot, ...bot};
+      setState(() {
+        _data = data;
+        _bot = merged;
+        _name.text = '${merged['name'] ?? ''}';
+        _greeting.text = '${merged['greeting'] ?? ''}';
+        _instructions.text = '${merged['instructions'] ?? ''}';
+        _fallback.text = '${merged['fallback'] ?? ''}';
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  bool get _active => _data['active'] == true;
+  bool get _canEdit => _data['can_edit'] == true;
+  Map<String, dynamic>? get _service =>
+      _data['service'] is Map ? Map<String, dynamic>.from(_data['service'] as Map) : null;
+  Map<String, dynamic> get _stats =>
+      _data['stats'] is Map ? Map<String, dynamic>.from(_data['stats'] as Map) : const {};
+
+  Future<void> _connect() async {
+    final service = _service;
+    if (service == null || _buying) return;
+    setState(() => _buying = true);
+    try {
+      final state = context.read<AppState>();
+      final res = await state.buyService(
+        name: 'AI-помощник в чате',
+        price: asDouble(service['price']),
+        serviceId: '${service['id'] ?? ''}',
+        companyId: widget.companyId,
+      );
+      if (!mounted) return;
+      showOkiToast(context, res.message, error: !res.ok);
+      if (res.ok) await _load();
+    } catch (e) {
+      if (mounted) showOkiToast(context, errorMessage(e), error: true);
+    } finally {
+      if (mounted) setState(() => _buying = false);
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving || !_canEdit || !_active) return;
+    setState(() => _saving = true);
+    try {
+      final bot = await context.read<AppState>().api.saveAiBot(widget.companyId, {
+        'enabled': _bot['enabled'] == true,
+        'name': _name.text.trim(),
+        'greeting': _greeting.text.trim(),
+        'instructions': _instructions.text.trim(),
+        'fallback': _fallback.text.trim(),
+        'notify_owner': _bot['notify_owner'] == true,
+      });
+      if (!mounted) return;
+      final merged = {..._emptyBot, ...bot};
+      setState(() {
+        _bot = merged;
+        _name.text = '${merged['name'] ?? ''}';
+        _greeting.text = '${merged['greeting'] ?? ''}';
+        _instructions.text = '${merged['instructions'] ?? ''}';
+        _fallback.text = '${merged['fallback'] ?? ''}';
+      });
+      showOkiToast(context, 'Настройки AI-помощника сохранены');
+    } catch (e) {
+      // 403 (нет подписки / не владелец) и другие ошибки показываем как есть.
+      if (mounted) showOkiToast(context, errorMessage(e), error: true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _runTest() async {
+    final text = _testMsg.text.trim();
+    if (text.isEmpty || _testBusy || !_canEdit || !_active) return;
+    setState(() {
+      _testBusy = true;
+      _testLog.add((true, text));
+      _testMsg.clear();
+    });
+    try {
+      final reply = await context.read<AppState>().api.testAiBot(widget.companyId, text);
+      if (!mounted) return;
+      setState(() => _testLog.add((false, reply)));
+    } catch (e) {
+      // 429 (лимит 10 проверок/час) и 502 (GigaChat недоступен).
+      if (mounted) setState(() => _testLog.add((false, errorMessage(e))));
+    } finally {
+      if (mounted) setState(() => _testBusy = false);
+    }
+  }
+
+  Widget _field(OkiColors c, String label, TextEditingController ctrl,
+      {int maxLength = 300, int maxLines = 1, String? hint, required bool enabled}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c.muted)),
+        const SizedBox(height: 5),
+        TextField(
+          controller: ctrl,
+          enabled: enabled,
+          maxLength: maxLength,
+          maxLines: maxLines,
+          style: TextStyle(fontSize: 13.5, color: c.text),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: TextStyle(fontSize: 12.5, color: c.muted),
+            filled: true,
+            fillColor: c.low,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.outline)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.outline)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.primary)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    if (_loading) {
+      return OkiCard(
+        padding: const EdgeInsets.symmetric(vertical: 36),
+        child: Center(child: Column(
+          children: [
+            const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.4)),
+            const SizedBox(height: 10),
+            Text('Загружаем настройки AI-помощника…', style: TextStyle(fontSize: 12.5, color: c.muted)),
+          ],
+        )),
+      );
+    }
+    if (_failed) {
+      return OkiCard(
+        color: c.errorBg,
+        borderColor: c.error.withValues(alpha: 0.35),
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Не удалось загрузить настройки AI-помощника.', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.error)),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Повторить'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final service = _service;
+    final enabled = _canEdit && _active;
+    final stats = _stats;
+    final replies = asInt(stats['replies_30d']);
+    final conversations = asInt(stats['conversations_30d']);
+    final price = service == null ? 0.0 : asDouble(service['price']);
+    final days = asInt(service?['duration_days']);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OkiCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(color: c.primaryContainer, shape: BoxShape.circle),
+                    alignment: Alignment.center,
+                    child: Icon(Icons.smart_toy_outlined, size: 20, color: c.onContainer),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('AI-помощник в чате', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: c.text)),
+                        const SizedBox(height: 2),
+                        Text('Бот отвечает покупателям от лица магазина на базе GigaChat.', style: TextStyle(fontSize: 12, height: 1.4, color: c.muted)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              OkiPill(
+                label: _active ? 'Подключено' : 'Не подключено',
+                icon: _active ? Icons.check_circle_outline_rounded : Icons.schedule_rounded,
+                background: _active ? c.success.withValues(alpha: 0.14) : c.low,
+                foreground: _active ? c.success : c.muted,
+                fontSize: 11,
+              ),
+              if (_active) ...[
+                const SizedBox(height: 10),
+                Text(
+                  [
+                    if (_data['expires_at'] != null) 'Действует до ${formatDate(_data['expires_at'])}',
+                    'Ответов за 30 дней: $replies · диалогов: $conversations',
+                  ].join('\n'),
+                  style: TextStyle(fontSize: 12.5, height: 1.5, color: c.text),
+                ),
+              ] else ...[
+                const SizedBox(height: 8),
+                Text(
+                  'AI-помощник отвечает покупателям круглосуточно и берёт на себя типовые вопросы.',
+                  style: TextStyle(fontSize: 12.5, height: 1.45, color: c.muted),
+                ),
+              ],
+              if (service != null) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _buying ? null : _connect,
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(42)),
+                  icon: _buying
+                      ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Icon(_active ? Icons.autorenew_rounded : Icons.auto_awesome_outlined, size: 17),
+                  label: Text(_active
+                      ? 'Продлить за ${formatPrice(price)}'
+                      : 'Подключить за ${formatPrice(price)} / $days дн.'),
+                ),
+              ] else if (!_active) ...[
+                const SizedBox(height: 8),
+                Text('Услуга временно недоступна.', style: TextStyle(fontSize: 12, color: c.muted)),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        OkiCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text('Настройки бота', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.text))),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: enabled && !_saving ? _save : null,
+                    style: FilledButton.styleFrom(minimumSize: const Size(0, 36), padding: const EdgeInsets.symmetric(horizontal: 14)),
+                    child: _saving
+                        ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Text('Сохранить'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _canEdit ? 'Изменения применяются к новым ответам в чате.' : 'Редактировать может только владелец компании.',
+                style: TextStyle(fontSize: 12, color: c.muted),
+              ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text('Включить автоответы в чатах', style: TextStyle(fontSize: 13.5, color: c.text)),
+                value: _bot['enabled'] == true,
+                onChanged: enabled ? (v) => setState(() => _bot['enabled'] = v) : null,
+              ),
+              const SizedBox(height: 8),
+              _field(c, 'Имя помощника', _name, maxLength: 60, hint: 'AI-помощник', enabled: enabled),
+              const SizedBox(height: 10),
+              _field(c, 'Приветствие (для первого сообщения)', _greeting, maxLength: 300, maxLines: 2,
+                  hint: 'Здравствуйте! Я помощник магазина, чем могу помочь?', enabled: enabled),
+              const SizedBox(height: 10),
+              _field(c, 'Инструкции: как отвечать, тон, что предлагать', _instructions, maxLength: 3000, maxLines: 5,
+                  hint: 'Отвечай дружелюбно и коротко; уточняй город доставки…', enabled: enabled),
+              const SizedBox(height: 10),
+              _field(c, 'Фраза, если бот не уверен', _fallback, maxLength: 300,
+                  hint: 'Уточню у владельца магазина и вернусь с ответом.', enabled: enabled),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text('Уведомлять владельца, если бот не смог ответить', style: TextStyle(fontSize: 13, color: c.text)),
+                value: _bot['notify_owner'] == true,
+                onChanged: enabled ? (v) => setState(() => _bot['notify_owner'] = v) : null,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        OkiCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Проверка ответа', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.text)),
+              const SizedBox(height: 3),
+              Text('Тестовый вопрос не попадает в реальные чаты и не тратит лимиты бота.', style: TextStyle(fontSize: 12, color: c.muted)),
+              const SizedBox(height: 10),
+              if (_testLog.isEmpty)
+                Text('Задайте вопрос, чтобы увидеть, как ответит бот.', style: TextStyle(fontSize: 12.5, color: c.muted))
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: _testLog.length,
+                    itemBuilder: (_, i) {
+                      final item = _testLog[i];
+                      return Align(
+                        alignment: item.$1 ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 7),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.82),
+                          decoration: BoxDecoration(
+                            color: item.$1 ? c.primary : c.low,
+                            borderRadius: BorderRadius.circular(14),
+                            border: item.$1 ? null : Border.all(color: c.outline.withValues(alpha: 0.5)),
+                          ),
+                          child: Text(
+                            item.$2,
+                            style: TextStyle(fontSize: 13, height: 1.4, color: item.$1 ? c.onPrimary : c.text),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              if (_testBusy) ...[
+                const SizedBox(height: 6),
+                Text('GigaChat думает…', style: TextStyle(fontSize: 12, color: c.muted)),
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _testMsg,
+                      enabled: enabled && !_testBusy,
+                      maxLength: 500,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _runTest(),
+                      style: TextStyle(fontSize: 13.5, color: c.text),
+                      decoration: InputDecoration(
+                        hintText: 'Например: есть ли доставка?',
+                        hintStyle: TextStyle(fontSize: 12.5, color: c.muted),
+                        filled: true,
+                        fillColor: c.low,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.outline)),
+                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.outline)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filledTonal(
+                    onPressed: enabled && !_testBusy && _testMsg.text.trim().isNotEmpty ? _runTest : null,
+                    icon: const Icon(Icons.send_rounded, size: 18),
+                    tooltip: 'Проверить',
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ],
     );

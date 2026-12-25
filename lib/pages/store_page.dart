@@ -11,15 +11,78 @@ import '../widgets/listing_card.dart';
 
 /// Витрина продавца (`StorePage.tsx`, `/store/:userId`): шапка с аватаром,
 /// городом и датой регистрации, отзывы и сетка активных объявлений.
-class StorePage extends StatelessWidget {
+class StorePage extends StatefulWidget {
   const StorePage({super.key, required this.userId});
 
   final String userId;
 
   @override
+  State<StorePage> createState() => _StorePageState();
+}
+
+class _StorePageState extends State<StorePage> {
+  Map<String, dynamic>? _profile;
+  bool _subscribed = false;
+  int _subscribers = 0;
+  bool _followBusy = false;
+  bool _profileLoaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_profileLoaded) return;
+    _profileLoaded = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadProfile());
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final map = await context.read<AppState>().api.fetchProfile(widget.userId);
+      final p = map['profile'] is Map ? Map<String, dynamic>.from(map['profile'] as Map) : map;
+      if (!mounted || p['id'] == null) return;
+      setState(() {
+        _profile = p;
+        _subscribed = p['subscribed'] == true;
+        _subscribers = asInt(p['subscribers_count']);
+      });
+    } catch (_) {
+      // Профиль может быть недоступен (неверный id) — показываем витрину
+      // по локальным объявлениям, как раньше.
+    }
+  }
+
+  Future<void> _toggleFollow() async {
+    final state = context.read<AppState>();
+    if (!state.isLoggedIn) {
+      Navigator.of(context).pushNamed('/signin', arguments: {'next': '/store/${widget.userId}'});
+      return;
+    }
+    if (state.user?.id == widget.userId || _followBusy) return;
+    setState(() => _followBusy = true);
+    try {
+      final api = state.api;
+      final next = !_subscribed;
+      final res = next
+          ? await api.subscribeUser(widget.userId)
+          : await api.unsubscribeUser(widget.userId);
+      if (!mounted) return;
+      setState(() {
+        _subscribed = res['subscribed'] == true;
+        _subscribers = asInt(res['subscribers_count']);
+      });
+    } catch (e) {
+      if (mounted) showOkiToast(context, errorMessage(e), error: true);
+    } finally {
+      if (mounted) setState(() => _followBusy = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.oki;
     final state = context.watch<AppState>();
+    final userId = widget.userId;
+    final p = _profile;
 
     Company? company;
     final candidates = List<Company>.of(state.companies);
@@ -31,10 +94,12 @@ class StorePage extends StatelessWidget {
         break;
       }
     }
-    final listings = state.listings.where((l) => l.userId == userId || (company != null && l.companyId == company.id)).toList();
+    final listings = state.listings
+        .where((l) => l.userId == userId || (company != null && l.companyId == company.id))
+        .toList();
     final first = listings.isNotEmpty ? listings.first : null;
 
-    if (company == null && listings.isEmpty) {
+    if (p == null && company == null && listings.isEmpty) {
       return AppShell(
         activePath: '/stores',
         child: Center(
@@ -52,11 +117,12 @@ class StorePage extends StatelessWidget {
       );
     }
 
-    final name = company?.name ?? first?.sellerName ?? 'Продавец';
-    final description = company?.description ?? '';
-    final logo = company?.logo;
-    final isBusiness = company != null || first?.companyId != null;
-    final since = company?.createdAt ?? first?.createdAt;
+    final name = (nonEmpty(p?['business_name'])) ??
+        company?.name ?? first?.sellerName ?? nonEmpty(p?['name']) ?? 'Продавец';
+    final description = nonEmpty(p?['business_description']) ?? company?.description ?? '';
+    final logo = nonEmpty(p?['business_logo']) ?? company?.logo;
+    final isBusiness = p?['role'] == 'business' || company != null || first?.companyId != null;
+    final since = nonEmpty(p?['created_at']) ?? company?.createdAt ?? first?.createdAt;
     final city = first?.city.isNotEmpty == true ? first!.city : (company?.address ?? 'Россия');
     final isSelf = state.user != null && state.user!.id == userId;
 
@@ -135,8 +201,10 @@ class StorePage extends StatelessWidget {
                         runSpacing: 5,
                         children: [
                           if (isBusiness) _meta(c, Icons.storefront_rounded, 'Бизнес-аккаунт'),
-                          _meta(c, Icons.calendar_today_outlined, 'На сайте с ${formatDate(since)}'),
+                          if (since != null) _meta(c, Icons.calendar_today_outlined, 'На сайте с ${formatDate(since)}'),
                           _meta(c, Icons.location_on_outlined, city),
+                          if (p != null)
+                            _meta(c, Icons.people_outline_rounded, '$_subscribers ${plural(_subscribers, 'подписчик', 'подписчика', 'подписчиков')}'),
                         ],
                       ),
                     ],
@@ -147,10 +215,24 @@ class StorePage extends StatelessWidget {
           ),
           if (!isSelf) ...[
             const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: contactSeller,
-              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-              label: const Text('Написать'),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _followBusy ? null : _toggleFollow,
+                    icon: Icon(_subscribed ? Icons.check_rounded : Icons.person_add_outlined, size: 18),
+                    label: Text(_subscribed ? 'Вы подписаны' : 'Подписаться'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: contactSeller,
+                    icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                    label: const Text('Написать'),
+                  ),
+                ),
+              ],
             ),
           ],
           const SizedBox(height: 22),
@@ -159,8 +241,8 @@ class StorePage extends StatelessWidget {
           _ReviewsSummary(
             rating: company?.rating ?? 0,
             reviews: company?.reviewsCount ?? 0,
-            targetType: company != null ? 'company' : 'user',
-            targetId: company?.id ?? userId,
+            targetType: 'user',
+            targetId: userId,
           ),
           const SizedBox(height: 22),
           OkiSectionHeading(title: 'Товары магазина${listings.isNotEmpty ? ' (${listings.length})' : ''}'),

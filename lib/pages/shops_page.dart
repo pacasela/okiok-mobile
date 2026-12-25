@@ -642,9 +642,11 @@ class _ShopsViewerState extends State<_ShopsViewer> {
   }
 
   Future<void> _toggleFollow(ShopFeedItem item) async {
-    if (!item.isCompany || item.ownerId.isEmpty) return;
-    if (item.ownerUserId.isNotEmpty &&
-        item.ownerUserId == context.read<AppState>().user?.id) {
+    final state = context.read<AppState>();
+    final isCompany = item.isCompany;
+    final targetId = isCompany ? item.ownerId : item.ownerUserId;
+    if (targetId.isEmpty) return;
+    if (item.ownerUserId.isNotEmpty && item.ownerUserId == state.user?.id) {
       return;
     }
     if (!await _requireLogin() || !mounted) return;
@@ -652,10 +654,18 @@ class _ShopsViewerState extends State<_ShopsViewer> {
     setState(() => item.subscribed = next);
     try {
       final api = context.read<AppState>().api;
-      if (next) {
-        await api.subscribeCompany(item.ownerId);
+      if (isCompany) {
+        if (next) {
+          await api.subscribeCompany(targetId);
+        } else {
+          await api.unsubscribeCompany(targetId);
+        }
       } else {
-        await api.unsubscribeCompany(item.ownerId);
+        if (next) {
+          await api.subscribeUser(targetId);
+        } else {
+          await api.unsubscribeUser(targetId);
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -1209,7 +1219,9 @@ class _ShopSlide extends StatelessWidget {
     final isOwn =
         userId.isNotEmpty &&
         (item.ownerUserId == userId || item.ownerId == userId);
-    final canFollow = item.isCompany && !isOwn;
+    // Подписка есть и на магазины, и на обычных продавцов (миграция 136).
+    final followTarget = item.isCompany ? item.ownerId : item.ownerUserId;
+    final canFollow = !isOwn && followTarget.isNotEmpty;
     return SizedBox.expand(
       child: Stack(
         fit: StackFit.expand,
@@ -1244,7 +1256,11 @@ class _ShopSlide extends StatelessWidget {
             bottom: bottomPad + 190,
             child: Column(
               children: [
-                _ownerRailBadge(item, onAuthor: onAuthor, onFollow: onFollow),
+                _ownerRailBadge(
+                  item,
+                  onAuthor: onAuthor,
+                  onFollow: canFollow ? onFollow : null,
+                ),
                 const SizedBox(height: 14),
                 _railBtn(
                   item.liked
@@ -1267,12 +1283,14 @@ class _ShopSlide extends StatelessWidget {
                   Icons.send_rounded,
                   onTap: onShare,
                   semantic: 'Поделиться',
+                  label: 'Поделиться',
                 ),
                 const SizedBox(height: 12),
                 _railBtn(
                   Icons.flag_outlined,
                   onTap: onReport,
                   semantic: 'Пожаловаться',
+                  label: 'Жалоба',
                 ),
               ],
             ),
@@ -1645,7 +1663,7 @@ class _ShopSlide extends StatelessWidget {
             ),
           ),
         ),
-        if (!item.subscribed)
+        if (onFollow != null)
           Positioned(
             right: -5,
             bottom: -5,
@@ -1655,8 +1673,15 @@ class _ShopSlide extends StatelessWidget {
               child: Container(
                 width: 21,
                 height: 21,
-                decoration: const BoxDecoration(color: _gold, shape: BoxShape.circle),
-                child: const Icon(Icons.add_rounded, size: 15, color: _ink),
+                decoration: BoxDecoration(
+                  color: item.subscribed ? _cream70 : _gold,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  item.subscribed ? Icons.check_rounded : Icons.add_rounded,
+                  size: 15,
+                  color: _ink,
+                ),
               ),
             ),
           ),
@@ -1670,6 +1695,7 @@ class _ShopSlide extends StatelessWidget {
     Color color = _cream,
     String? count,
     String? semantic,
+    String? label,
   }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1698,6 +1724,17 @@ class _ShopSlide extends StatelessWidget {
             count,
             style: const TextStyle(
               fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: _cream70,
+            ),
+          ),
+        ] else if (label != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 10,
               fontWeight: FontWeight.w600,
               color: _cream70,
             ),

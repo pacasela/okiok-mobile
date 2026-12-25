@@ -61,3 +61,7 @@ app.*.map.json
 /signing/
 # Скриншоты могут содержать персональные данные реальных аккаунтов
 /screenshots/
+
+# Kotlin daemon session markers
+/android/.kotlin/
+

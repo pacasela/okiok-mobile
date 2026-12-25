@@ -58,6 +58,35 @@ String formatTime(dynamic value) {
   return '$hh:$mm';
 }
 
+/// Компактное время в пузыре чата (`formatChatTime` из `src/lib/utils.ts`):
+/// сегодня — «14:05», вчера — «вчера 14:05», раньше — «22.12 14:05».
+String formatChatTime(dynamic value) {
+  final d = _parseDate(value);
+  if (d == null) return '';
+  final time = formatTime(d);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(d.year, d.month, d.day);
+  if (day == today) return time;
+  if (day == today.subtract(const Duration(days: 1))) return 'вчера $time';
+  final dd = d.day.toString().padLeft(2, '0');
+  final mm = d.month.toString().padLeft(2, '0');
+  return '$dd.$mm $time';
+}
+
+/// Длительность голосового сообщения: «0:12».
+String formatDuration(int seconds) {
+  final s = seconds.clamp(0, 3600);
+  return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+}
+
+/// Размер вложения: «1,2 МБ» / «340 КБ» / «420 Б».
+String formatFileSize(int bytes) {
+  if (bytes < 1024) return '$bytes Б';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} КБ';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1).replaceAll('.', ',')} МБ';
+}
+
 String plural(int n, String one, String few, String many) {
   final mod10 = n.abs() % 10;
   final mod100 = n.abs() % 100;
