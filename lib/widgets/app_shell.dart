@@ -88,20 +88,14 @@ class OkiSubPage extends StatelessWidget {
           children: [
             _SubHeader(title: title, subtitle: subtitle, actions: actions, onBack: onBack),
             Expanded(child: child),
+            // bottomBar (например, поле ввода в чате) держим внутри body, а не
+            // в bottomNavigationBar: Scaffold поднимает body над клавиатурой,
+            // а слот bottomNavigationBar остаётся под ней и перекрывал ввод.
+            if (bottomBar != null) bottomBar!,
           ],
         ),
       ),
-      // bottomBar (например, поле ввода в чате) раньше молча терялся:
-      // параметр принимали, но в дерево не добавляли.
-      bottomNavigationBar: (bottomBar != null || showBottomNav)
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (bottomBar != null) bottomBar!,
-                if (showBottomNav) OkiBottomNav(activePath: activePath),
-              ],
-            )
-          : null,
+      bottomNavigationBar: showBottomNav ? OkiBottomNav(activePath: activePath) : null,
     );
   }
 }

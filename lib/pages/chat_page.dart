@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart' as launcher;
 
 import '../core/chat_quick_replies.dart';
@@ -63,7 +64,7 @@ class _ChatPageState extends State<ChatPage> {
 
   AppState? _state;
   bool _sending = false;
-  bool _safetyVisible = true;
+  bool _safetyVisible = false;
   bool _loaded = false;
   bool _didInit = false;
   _PickedFile? _attachment;
@@ -78,7 +79,15 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
+    _ctrl.addListener(_onComposeChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _init());
+  }
+
+  /// Перерисовывает строку ввода при наборе текста: кнопка справа меняется
+  /// между микрофоном (пустое поле) и отправкой (есть текст или вложение),
+  /// как в веб-версии.
+  void _onComposeChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _init() async {
@@ -91,6 +100,19 @@ class _ChatPageState extends State<ChatPage> {
       return;
     }
     state.setActiveConversation(widget.conversationId);
+    var showSafety = false;
+    if (!widget.isSupport) {
+      // Как в веб-версии: предупреждение о безопасности показываем один раз
+      // для пары «пользователь + диалог», затем не отвлекаем.
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final key = 'okiok_chat_safety_v1:${state.user?.id ?? ''}:${widget.conversationId}';
+        showSafety = prefs.getString(key) != '1';
+        if (showSafety) await prefs.setString(key, '1');
+      } catch (_) {
+        showSafety = true;
+      }
+    }
     await state.loadConversation(widget.conversationId);
     await state.loadMessages(widget.conversationId);
     if (widget.isSupport) unawaited(state.loadQuickMessages());
@@ -101,6 +123,7 @@ class _ChatPageState extends State<ChatPage> {
     final firstUnread = messages.where((m) => !m.isMine && (m.readAt == null) && (uid == null || m.id.isNotEmpty)).firstOrNull;
     setState(() {
       _firstUnreadId = firstUnread?.id;
+      _safetyVisible = showSafety;
       _loaded = true;
     });
     state.markConversationRead(widget.conversationId);
@@ -110,6 +133,7 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     _recordTimer?.cancel();
+    _ctrl.removeListener(_onComposeChanged);
     unawaited(_recorder.dispose());
     _ctrl.dispose();
     _editCtrl.dispose();
@@ -283,6 +307,31 @@ class _ChatPageState extends State<ChatPage> {
       showOkiToast(context, 'Не удалось определить собеседника', error: true);
       return;
     }
+    _openReportDialog(
+      targetType: 'user',
+      targetId: targetId,
+      title: 'Жалоба на собеседника',
+      successText: 'Жалоба отправлена на рассмотрение',
+    );
+  }
+
+  /// Жалоба на конкретное входящее сообщение (как `ReportButton` в вебе).
+  void _reportMessage(ChatMessage msg) {
+    if (msg.id.isEmpty) return;
+    _openReportDialog(
+      targetType: 'message',
+      targetId: msg.id,
+      title: 'Жалоба на сообщение',
+      successText: 'Жалоба на сообщение отправлена',
+    );
+  }
+
+  void _openReportDialog({
+    required String targetType,
+    required String targetId,
+    required String title,
+    required String successText,
+  }) {
     const reasons = ['Спам', 'Оскорбление', 'Мошенничество', 'Запрещённый контент', 'Другое'];
     var reason = reasons.first;
     final details = TextEditingController();
@@ -292,7 +341,7 @@ class _ChatPageState extends State<ChatPage> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialog) => AlertDialog(
           backgroundColor: c.surface,
-          title: Text('Жалоба на собеседника', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.text)),
+          title: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: c.text)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -328,16 +377,17 @@ class _ChatPageState extends State<ChatPage> {
         ),
       ),
     ).then((ok) async {
+      final note = details.text.trim();
       details.dispose();
       if (ok != true || !mounted) return;
       try {
         await _state!.api.createComplaint(
-          targetType: 'user',
+          targetType: targetType,
           targetId: targetId,
           reason: reason,
-          details: details.text.trim().isEmpty ? null : details.text.trim(),
+          details: note.isEmpty ? null : note,
         );
-        if (mounted) showOkiToast(context, 'Жалоба отправлена на рассмотрение');
+        if (mounted) showOkiToast(context, successText);
       } catch (e) {
         if (mounted) showOkiToast(context, errorMessage(e), error: true);
       }
@@ -363,32 +413,14 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  void _openImage(String url) {
+  /// Галерея изображений (как `ImageLightbox` в вебе): листание всех картинок
+  /// диалога, зум щипком и счётчик.
+  void _openImages(List<String> urls, {int index = 0}) {
+    if (urls.isEmpty) return;
+    final initial = index < 0 ? 0 : (index >= urls.length ? urls.length - 1 : index);
     showDialog<void>(
       context: context,
-      builder: (ctx) => Dialog.fullscreen(
-        backgroundColor: const Color(0xFF05070B),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: InteractiveViewer(
-                maxScale: 4,
-                child: Center(
-                  child: OkiImage(url: url, fit: BoxFit.contain, icon: Icons.image_outlined, iconSize: 36),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 16,
-              right: 12,
-              child: IconButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.close_rounded, color: Colors.white, size: 24),
-              ),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _ImageGalleryDialog(urls: urls, initialIndex: initial),
     );
   }
 
@@ -480,7 +512,7 @@ class _ChatPageState extends State<ChatPage> {
                             _Bubble(
                               msg: m,
                               title: title,
-                              onImageTap: _openImage,
+                              onImagesTap: _openImages,
                               onDocumentTap: _openDocument,
                               onEdit: m.isMine && !m.isAi && m.text.isNotEmpty
                                   ? () => setState(() {
@@ -489,6 +521,7 @@ class _ChatPageState extends State<ChatPage> {
                                       })
                                   : null,
                               onDelete: m.isMine ? () => _deleteMessage(m.id) : null,
+                              onReport: !m.isMine && !m.isAi ? () => _reportMessage(m) : null,
                             ),
                         ],
                     ],
@@ -616,35 +649,89 @@ class _ChatPageState extends State<ChatPage> {
     }
     if (items.isEmpty) return const SizedBox.shrink();
     return Container(
-      height: 42,
+      height: 38,
       decoration: BoxDecoration(
         color: c.surface,
         border: Border(top: BorderSide(color: c.outline.withValues(alpha: 0.4))),
       ),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         itemCount: items.length,
         separatorBuilder: (_, __) => const SizedBox(width: 6),
         itemBuilder: (_, i) => GestureDetector(
           onTap: () => _quick(items[i].$2),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: c.low,
               borderRadius: BorderRadius.circular(999),
               border: Border.all(color: c.outline.withValues(alpha: 0.6)),
             ),
-            child: Text(items[i].$1, maxLines: 1, style: TextStyle(fontSize: 12, color: c.text)),
+            child: Text(items[i].$1, maxLines: 1, style: TextStyle(fontSize: 11.5, color: c.text)),
           ),
         ),
       ),
     );
   }
 
+  /// Лёгкая иконка без обводки (вложение / эмодзи), как `.ok-compose-btn`
+  /// в веб-версии: не спорит с полем ввода и не съедает его ширину.
+  Widget _composeGhostButton(
+    OkiColors c, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onTap,
+    bool active = false,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: active ? c.low : Colors.transparent,
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: 40,
+            height: 42,
+            child: Icon(icon, size: 21, color: active ? c.primary : c.muted, semanticLabel: tooltip),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Основная круглая кнопка справа: отправить / микрофон / стоп записи.
+  Widget _composePrimaryButton(
+    OkiColors c, {
+    required String tooltip,
+    required VoidCallback? onTap,
+    required Widget child,
+    Color? color,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: color ?? c.primary,
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(width: 42, height: 42, child: Center(child: child)),
+        ),
+      ),
+    );
+  }
+
   Widget _compose(OkiColors c, AppState state) {
+    // Как в вебе: при пустом поле справа микрофон, при тексте или вложении —
+    // кнопка отправки. Так в строке всегда три кнопки вместо четырёх и поле
+    // ввода получает заметно больше места даже на 320px.
+    final hasContent = _ctrl.text.trim().isNotEmpty || _attachment != null;
     return Container(
+      key: const ValueKey('chat-composer'),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border(top: BorderSide(color: c.outline.withValues(alpha: 0.6))),
@@ -652,7 +739,7 @@ class _ChatPageState extends State<ChatPage> {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -733,35 +820,22 @@ class _ChatPageState extends State<ChatPage> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  OkiCircleIconButton(
+                  _composeGhostButton(
+                    c,
                     icon: Icons.attach_file_rounded,
-                    filled: false,
-                    size: 40,
+                    tooltip: 'Прикрепить файл',
                     onTap: _pickAttachment,
                   ),
                   const SizedBox(width: 4),
-                  OkiCircleIconButton(
-                    icon: _recording ? Icons.stop_rounded : Icons.mic_none_rounded,
-                    filled: false,
-                    size: 40,
-                    onTap: _toggleRecording,
-                  ),
-                  const SizedBox(width: 4),
-                  OkiCircleIconButton(
-                    icon: Icons.emoji_emotions_outlined,
-                    filled: false,
-                    size: 40,
-                    onTap: () => setState(() => _emojiOpen = !_emojiOpen),
-                  ),
-                  const SizedBox(width: 5),
                   Expanded(
                     child: Container(
-                      constraints: const BoxConstraints(minHeight: 42, maxHeight: 118),
+                      key: const ValueKey('chat-compose-field'),
+                      constraints: const BoxConstraints(minHeight: 44, maxHeight: 118),
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       decoration: BoxDecoration(
                         color: c.low,
-                        borderRadius: BorderRadius.circular(21),
-                        border: Border.all(color: c.outline.withValues(alpha: 0.55)),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: c.outline),
                       ),
                       child: TextField(
                         controller: _ctrl,
@@ -769,10 +843,10 @@ class _ChatPageState extends State<ChatPage> {
                         maxLines: 4,
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => _send(),
-                        style: TextStyle(fontSize: 14, color: c.text),
+                        style: TextStyle(fontSize: 14.5, color: c.text),
                         decoration: InputDecoration(
                           hintText: 'Введите сообщение…',
-                          hintStyle: TextStyle(fontSize: 13.5, color: c.muted),
+                          hintStyle: TextStyle(fontSize: 14, color: c.muted),
                           isDense: true,
                           filled: false,
                           border: InputBorder.none,
@@ -783,22 +857,39 @@ class _ChatPageState extends State<ChatPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 7),
-                  Material(
-                    color: c.primary,
-                    shape: const CircleBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: _sending ? null : _send,
-                      child: SizedBox(
-                        width: 42,
-                        height: 42,
-                        child: _sending
-                            ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.onPrimary))
-                            : Icon(Icons.send_rounded, size: 18, color: c.onPrimary),
-                      ),
-                    ),
+                  const SizedBox(width: 4),
+                  _composeGhostButton(
+                    c,
+                    icon: Icons.emoji_emotions_outlined,
+                    tooltip: 'Эмодзи',
+                    active: _emojiOpen,
+                    onTap: () => setState(() => _emojiOpen = !_emojiOpen),
                   ),
+                  const SizedBox(width: 6),
+                  if (_recording)
+                    _composePrimaryButton(
+                      c,
+                      tooltip: 'Остановить запись',
+                      color: c.error,
+                      onTap: _toggleRecording,
+                      child: Icon(Icons.stop_rounded, size: 19, color: c.onPrimary),
+                    )
+                  else if (hasContent)
+                    _composePrimaryButton(
+                      c,
+                      tooltip: 'Отправить',
+                      onTap: _sending ? null : _send,
+                      child: _sending
+                          ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.onPrimary))
+                          : Icon(Icons.send_rounded, size: 18, color: c.onPrimary),
+                    )
+                  else
+                    _composePrimaryButton(
+                      c,
+                      tooltip: 'Записать голосовое',
+                      onTap: _toggleRecording,
+                      child: Icon(Icons.mic_none_rounded, size: 20, color: c.onPrimary),
+                    ),
                 ],
               ),
             ],
@@ -858,18 +949,20 @@ class _Bubble extends StatelessWidget {
   const _Bubble({
     required this.msg,
     required this.title,
-    required this.onImageTap,
+    required this.onImagesTap,
     required this.onDocumentTap,
     this.onEdit,
     this.onDelete,
+    this.onReport,
   });
 
   final ChatMessage msg;
   final String title;
-  final ValueChanged<String> onImageTap;
+  final void Function(List<String> urls, {int index}) onImagesTap;
   final ValueChanged<ChatAttachment> onDocumentTap;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback? onReport;
 
   @override
   Widget build(BuildContext context) {
@@ -878,6 +971,8 @@ class _Bubble extends StatelessWidget {
     final bubbleColor = msg.isAi ? c.primary.withValues(alpha: 0.12) : (mine ? c.primary : c.card);
     final textColor = msg.isAi ? c.text : (mine ? c.onPrimary : c.text);
     final timeColor = mine && !msg.isAi ? c.onPrimary.withValues(alpha: 0.72) : c.muted;
+    final images = msg.attachments.where((a) => a.isImage).toList();
+    final imageUrls = images.map((a) => a.url).toList();
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -921,24 +1016,52 @@ class _Bubble extends StatelessWidget {
                         fontSize: 10,
                       ),
                     ),
-                  for (final att in msg.attachments) ...[
-                    if (att.isImage) ...[
-                      InkWell(
-                        onTap: () => onImageTap(att.url),
+                  // Картинки одним блоком: одна — крупно, несколько — сеткой
+                  // 2 колонки (как `.ok-bubble-attachments.grid` в вебе), тап
+                  // открывает галерею со свайпом.
+                  if (images.length == 1) ...[
+                    InkWell(
+                      onTap: () => onImagesTap(imageUrls, index: 0),
+                      borderRadius: BorderRadius.circular(11),
+                      child: ClipRRect(
                         borderRadius: BorderRadius.circular(11),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(11),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 220, maxHeight: 200),
-                            child: AspectRatio(
-                              aspectRatio: 4 / 3,
-                              child: OkiImage(url: att.url, icon: Icons.image_outlined, iconSize: 26, fallbackColor: c.container),
-                            ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 220, maxHeight: 200),
+                          child: AspectRatio(
+                            aspectRatio: 4 / 3,
+                            child: OkiImage(url: images.first.url, icon: Icons.image_outlined, iconSize: 26, fallbackColor: c.container),
                           ),
                         ),
                       ),
-                      if (msg.text.isNotEmpty) const SizedBox(height: 6),
-                    ] else if (att.isVoice)
+                    ),
+                    const SizedBox(height: 5),
+                  ] else if (images.length > 1) ...[
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 224),
+                      child: Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          for (var i = 0; i < images.length; i++)
+                            InkWell(
+                              onTap: () => onImagesTap(imageUrls, index: i),
+                              borderRadius: BorderRadius.circular(10),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: SizedBox(
+                                  width: 110,
+                                  height: 88,
+                                  child: OkiImage(url: images[i].url, icon: Icons.image_outlined, iconSize: 24, fallbackColor: c.container),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                  ],
+                  for (final att in msg.attachments.where((a) => !a.isImage)) ...[
+                    if (att.isVoice)
                       _VoicePlayer(att: att, mine: mine && !msg.isAi)
                     else
                       InkWell(
@@ -981,7 +1104,7 @@ class _Bubble extends StatelessWidget {
                   ],
                   if (msg.image != null && msg.image!.isNotEmpty && msg.attachments.isEmpty) ...[
                     InkWell(
-                      onTap: () => onImageTap(msg.image!),
+                      onTap: () => onImagesTap([msg.image!], index: 0),
                       borderRadius: BorderRadius.circular(11),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(11),
@@ -1041,6 +1164,20 @@ class _Bubble extends StatelessWidget {
                   ),
               ],
             ),
+          // Жалоба на входящее сообщение (кроме AI) — как `ReportButton` под
+          // пузырём в вебе: маленький флажок, не отвлекающий от переписки.
+          if (onReport != null)
+            Tooltip(
+              message: 'Пожаловаться на сообщение',
+              child: InkWell(
+                onTap: onReport,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 3, 4, 0),
+                  child: Icon(Icons.flag_outlined, size: 14, color: c.muted.withValues(alpha: 0.75), semanticLabel: 'Пожаловаться на сообщение'),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -1061,27 +1198,63 @@ class _VoicePlayer extends StatefulWidget {
 class _VoicePlayerState extends State<_VoicePlayer> {
   final AudioPlayer _player = AudioPlayer();
   bool _playing = false;
+  bool _sourceReady = false;
+  bool _finishing = false;
   Duration _pos = Duration.zero;
+  int? _durationSeconds;
   StreamSubscription<Duration>? _posSub;
+  StreamSubscription<Duration?>? _durationSub;
+  StreamSubscription<PlayerState>? _stateSub;
 
   @override
   void initState() {
     super.initState();
+    _durationSeconds = widget.att.durationSeconds;
     _posSub = _player.positionStream.listen((p) {
       if (mounted) setState(() => _pos = p);
     });
-    _player.playerStateStream.listen((s) {
-      if (!mounted) return;
-      setState(() => _playing = s.playing);
-      if (s.processingState == ProcessingState.completed) {
-        unawaited(_player.seek(Duration.zero));
-      }
+    // Длительность может отсутствовать у старых аудио-вложений — берём её
+    // из метаданных файла, как только плеер его прочитает.
+    _durationSub = _player.durationStream.listen((d) {
+      if (d == null || d.inSeconds <= 0) return;
+      if (!mounted || _durationSeconds == d.inSeconds) return;
+      setState(() => _durationSeconds = d.inSeconds);
     });
+    _stateSub = _player.playerStateStream.listen((s) {
+      if (!mounted) return;
+      if (s.processingState == ProcessingState.completed) {
+        _playing = false;
+        unawaited(_rewindAfterCompletion());
+        return;
+      }
+      if (_playing != s.playing) setState(() => _playing = s.playing);
+    });
+  }
+
+  Future<void> _rewindAfterCompletion() async {
+    if (_finishing) return;
+    _finishing = true;
+    try {
+      await _player.pause();
+      await _player.seek(Duration.zero);
+    } catch (_) {
+      // плеер мог уже освободиться при закрытии экрана
+    } finally {
+      _finishing = false;
+      if (mounted) {
+        setState(() {
+          _playing = false;
+          _pos = Duration.zero;
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
     _posSub?.cancel();
+    _durationSub?.cancel();
+    _stateSub?.cancel();
     unawaited(_player.dispose());
     super.dispose();
   }
@@ -1092,12 +1265,24 @@ class _VoicePlayerState extends State<_VoicePlayer> {
       return;
     }
     try {
-      final token = context.read<AppState>().api.token;
-      await _player.setAudioSource(
-        AudioSource.uri(Uri.parse(widget.att.url), headers: token != null && token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null),
-      );
+      if (!_sourceReady) {
+        final token = context.read<AppState>().api.token;
+        final duration = await _player.setAudioSource(
+          AudioSource.uri(
+            Uri.parse(widget.att.url),
+            headers: token != null && token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
+          ),
+        );
+        _sourceReady = true;
+        if (duration != null && duration.inSeconds > 0) {
+          _durationSeconds = duration.inSeconds;
+        }
+      } else if (_pos >= Duration(milliseconds: ((_durationSeconds ?? 0) * 1000))) {
+        await _player.seek(Duration.zero);
+      }
       await _player.play();
     } catch (_) {
+      _sourceReady = false;
       if (mounted) showOkiToast(context, 'Не удалось воспроизвести голосовое', error: true);
     }
   }
@@ -1105,8 +1290,8 @@ class _VoicePlayerState extends State<_VoicePlayer> {
   @override
   Widget build(BuildContext context) {
     final c = context.oki;
-    final total = widget.att.durationSeconds ?? 0;
-    final progress = total > 0 ? (_pos.inSeconds / total).clamp(0.0, 1.0) : 0.0;
+    final total = _durationSeconds ?? 0;
+    final progress = total > 0 ? (_pos.inMilliseconds / (total * 1000)).clamp(0.0, 1.0) : 0.0;
     final fg = widget.mine ? c.onPrimary : c.text;
     return Container(
       margin: const EdgeInsets.only(bottom: 5),
@@ -1150,6 +1335,94 @@ class _VoicePlayerState extends State<_VoicePlayer> {
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Полноэкранная галерея картинок вложения (аналог `ImageLightbox` в вебе):
+/// свайп между изображениями, зум щипком, счётчик и закрытие.
+class _ImageGalleryDialog extends StatefulWidget {
+  const _ImageGalleryDialog({required this.urls, this.initialIndex = 0});
+
+  final List<String> urls;
+  final int initialIndex;
+
+  @override
+  State<_ImageGalleryDialog> createState() => _ImageGalleryDialogState();
+}
+
+class _ImageGalleryDialogState extends State<_ImageGalleryDialog> {
+  late final PageController _pages;
+  late int _index;
+
+  @override
+  void initState() {
+    super.initState();
+    _index = widget.initialIndex.clamp(0, widget.urls.length - 1);
+    _pages = PageController(initialPage: _index);
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final many = widget.urls.length > 1;
+    return Dialog.fullscreen(
+      backgroundColor: const Color(0xFF05070B),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: PageView.builder(
+              controller: _pages,
+              itemCount: widget.urls.length,
+              onPageChanged: (i) => setState(() => _index = i),
+              itemBuilder: (_, i) => InteractiveViewer(
+                key: ValueKey('gallery-page-$i'),
+                maxScale: 4,
+                child: Center(
+                  child: OkiImage(
+                    url: widget.urls[i],
+                    fit: BoxFit.contain,
+                    icon: Icons.image_outlined,
+                    iconSize: 36,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white, size: 24),
+                    tooltip: 'Закрыть',
+                  ),
+                  const Spacer(),
+                  if (many)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${_index + 1} / ${widget.urls.length}',
+                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ],

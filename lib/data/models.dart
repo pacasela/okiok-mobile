@@ -623,7 +623,10 @@ class ChatAttachment {
 
   bool get isImage => mimeType.startsWith('image/') || RegExp(r'\.(png|jpe?g|gif|webp|bmp)$', caseSensitive: false).hasMatch(fileName);
   bool get isAudio => mimeType.startsWith('audio/') || RegExp(r'\.(m4a|mp3|ogg|oga|wav|aac|flac|weba)$', caseSensitive: false).hasMatch(fileName);
-  bool get isVoice => durationSeconds != null && durationSeconds! > 0 && isAudio;
+  /// Любое аудио-вложение — голосовое (как в веб-версии: `mime_type` начинается
+  /// с `audio/`). Длительность может отсутствовать у старых записей — её
+  /// дочитывает плеер из метаданных файла.
+  bool get isVoice => isAudio;
 
   factory ChatAttachment.fromJson(Map<String, dynamic> j) {
     final path = nonEmpty(j['file_path'] ?? j['url'] ?? j['file_url']) ?? '';
