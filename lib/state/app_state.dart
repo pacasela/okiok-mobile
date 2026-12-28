@@ -33,6 +33,10 @@ class AppState extends ChangeNotifier {
   final Completer<void> _initCompleter = Completer<void>();
   Future<void>? _restoreFuture;
 
+  /// Номер текущей сессии. Увеличивается при входе и выходе; ответы запросов,
+  /// начатых в старой сессии, сверяют его и не попадают в состояние новой.
+  int _sessionGeneration = 0;
+
   /// Завершается после загрузки локальных настроек (тема, токен).
   Future<void> get initializedFuture => _initCompleter.future;
 
@@ -81,9 +85,65 @@ class AppState extends ChangeNotifier {
   String? pushToken;
 
   // ── Избранное ──
+  /// ID избранных объявлений текущего владельца (пользователя или гостя).
   Set<String> favorites = <String>{};
+  /// Полные записи избранных объявлений с сервера (`GET /favorites` отдаёт
+  /// `l.*`), чтобы список не зависел от того, какие объявления попали в ленту.
+  List<Listing> _favoriteListings = const [];
+  int _favoritesRevision = 0;
   bool isFavorite(String id) => favorites.contains(id);
-  List<Listing> get favoriteListings => listings.where((l) => favorites.contains(l.id)).toList();
+
+  List<Listing> get favoriteListings {
+    if (favorites.isEmpty) return const [];
+    final fresh = <String, Listing>{
+      for (final l in listings) l.id: l,
+      for (final l in featured) l.id: l,
+      for (final l in _favoriteListings) l.id: l,
+    };
+    final out = <Listing>[];
+    final seen = <String>{};
+    for (final l in _favoriteListings) {
+      if (favorites.contains(l.id) && seen.add(l.id)) out.add(fresh[l.id] ?? l);
+    }
+    for (final l in listings) {
+      if (favorites.contains(l.id) && seen.add(l.id)) out.add(l);
+    }
+    for (final l in featured) {
+      if (favorites.contains(l.id) && seen.add(l.id)) out.add(l);
+    }
+    return out;
+  }
+
+  /// Ключ хранения избранного: у каждого аккаунта свой, у гостя — общий
+  /// анонимный. Так избранное не перетекает между пользователями устройства.
+  String get _favoritesKey {
+    final uid = user?.id;
+    return uid != null && uid.isNotEmpty ? 'okiok_favorites_$uid' : 'okiok_favorites';
+  }
+
+  Future<void> _loadFavoritesForCurrentUser() async {
+    _favoritesRevision += 1;
+    final saved = _prefs?.getStringList(_favoritesKey) ?? const <String>[];
+    favorites = saved.toSet();
+    _favoriteListings = _favoriteListings.where((l) => favorites.contains(l.id)).toList();
+  }
+
+  Future<void> _persistFavorites() async {
+    await _prefs?.setStringList(_favoritesKey, favorites.toList());
+  }
+
+  Listing? _findListingById(String id) {
+    for (final l in _favoriteListings) {
+      if (l.id == id) return l;
+    }
+    for (final l in listings) {
+      if (l.id == id) return l;
+    }
+    for (final l in featured) {
+      if (l.id == id) return l;
+    }
+    return null;
+  }
 
   // ── Сообщения ──
   List<Conversation> conversations = const [];
@@ -247,7 +307,10 @@ class AppState extends ChangeNotifier {
     _city = _prefs!.getString('board_city') ?? '';
     token = _prefs!.getString('board_token');
     api.token = token;
-    favorites = (_prefs!.getStringList('okiok_favorites') ?? const []).toSet();
+    // Пока профиль не восстановлен, не показываем избранное с чужого/старого
+    // аккаунта: для авторизованного пользователя оно загрузится по его ключу.
+    favorites = token == null ? (_prefs!.getStringList('okiok_favorites') ?? const []).toSet() : <String>{};
+    _favoriteListings = const [];
     _initialized = true;
     if (!_initCompleter.isCompleted) _initCompleter.complete();
     notifyListeners();
@@ -259,15 +322,25 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _restoreSession() async {
+    final generation = _sessionGeneration;
+    final restoredToken = token;
     try {
       final me = await api.me();
+      if (generation != _sessionGeneration || token != restoredToken) return;
       if (me.isNotEmpty && me['id'] != null) {
-        user = User.fromJson(me);
+        final restoredUser = User.fromJson(me);
+        // Пока ждали профиль, пользователь мог войти под другим аккаунтом
+        // или выйти — тогда результат устарел.
+        if (user != null && user!.id != restoredUser.id) return;
+        user = restoredUser;
+        await _loadFavoritesForCurrentUser();
+        if (generation != _sessionGeneration || token != restoredToken) return;
         connectWs();
         notifyListeners();
-        await _syncUserContent();
+        await _syncUserContent(generation, restoredUser.id);
       }
     } on ApiException catch (e) {
+      if (generation != _sessionGeneration || token != restoredToken) return;
       // 401/403 — токен отозван, истёк или аккаунт заблокирован. Держать его
       // дальше бессмысленно: приложение оставалось «авторизованным» без
       // профиля и показывало вечный спиннер в админке.
@@ -277,10 +350,16 @@ class AppState extends ChangeNotifier {
         api.token = null;
         disconnectWs();
         await _prefs?.remove('board_token');
+        if (generation != _sessionGeneration) return;
+        await _loadFavoritesForCurrentUser();
         notifyListeners();
       }
     } catch (_) {
       // Сеть недоступна — остаёмся в гостевом режиме, токен не трогаем.
+      if (generation == _sessionGeneration && user == null) {
+        await _loadFavoritesForCurrentUser();
+        notifyListeners();
+      }
     }
   }
 
@@ -463,6 +542,10 @@ class AppState extends ChangeNotifier {
     bool onlyWithPhoto = false,
     bool onlyCompany = false,
     bool featuredOnly = false,
+    String condition = '',
+    String companyId = '',
+    String seller = '',
+    bool verifiedOnly = false,
     List<Listing>? source,
   }) {
     final q = (query ?? '').trim().toLowerCase();
@@ -496,6 +579,14 @@ class AppState extends ChangeNotifier {
     if (onlyWithPhoto) items = items.where((l) => l.images.isNotEmpty);
     if (onlyCompany) items = items.where((l) => l.companyId != null);
     if (featuredOnly) items = items.where((l) => l.isFeatured);
+    if (condition.isNotEmpty) items = items.where((l) => l.condition == condition);
+    if (companyId.isNotEmpty) items = items.where((l) => l.companyId == companyId);
+    if (verifiedOnly) items = items.where((l) => l.companyIsVerified);
+    if (seller == 'private') {
+      items = items.where((l) => l.companyId == null && l.sellerRole != 'business');
+    } else if (seller == 'company') {
+      items = items.where((l) => l.companyId != null || l.sellerRole == 'business');
+    }
 
     final out = items.toList();
     switch (sort) {
@@ -525,21 +616,34 @@ class AppState extends ChangeNotifier {
     bool onlyWithPhoto = false,
     bool onlyCompany = false,
     bool featuredOnly = false,
+    String condition = '',
+    String companyId = '',
+    String seller = '',
+    bool verifiedOnly = false,
   }) async {
+    bool matches(Listing l) {
+      if (minPrice != null && l.price < minPrice) return false;
+      if (maxPrice != null && l.price > maxPrice) return false;
+      if (onlyWithPhoto && l.images.isEmpty) return false;
+      if (onlyCompany && l.companyId == null) return false;
+      if (condition.isNotEmpty && l.condition != condition) return false;
+      if (companyId.isNotEmpty && l.companyId != companyId) return false;
+      if (verifiedOnly && !l.companyIsVerified) return false;
+      if (seller == 'private' && (l.companyId != null || l.sellerRole == 'business')) return false;
+      if (seller == 'company' && (l.companyId == null && l.sellerRole != 'business')) return false;
+      return true;
+    }
+
     try {
       final rows = await api.fetchListings(query: query, categorySlug: categorySlug, city: city, sort: sort, featured: featuredOnly);
-      var result = rows.map(Listing.fromJson).toList();
-      if (minPrice != null) result = result.where((l) => l.price >= minPrice).toList();
-      if (maxPrice != null) result = result.where((l) => l.price <= maxPrice).toList();
-      if (onlyWithPhoto) result = result.where((l) => l.images.isNotEmpty).toList();
-      if (onlyCompany) result = result.where((l) => l.companyId != null).toList();
-      return result;
+      return rows.map(Listing.fromJson).where(matches).toList();
     } catch (_) {
       // Сеть недоступна — фильтруем уже загруженные объявления.
       return filterListings(
         query: query, categorySlug: categorySlug, city: city, sort: sort,
         minPrice: minPrice, maxPrice: maxPrice, onlyWithPhoto: onlyWithPhoto,
         onlyCompany: onlyCompany, featuredOnly: featuredOnly,
+        condition: condition, companyId: companyId, seller: seller, verifiedOnly: verifiedOnly,
       );
     }
   }
@@ -589,8 +693,10 @@ class AppState extends ChangeNotifier {
     }
     final removeFavorites = <String>{...gone, if (id != null && id.isNotEmpty) id};
     if (favorites.any(removeFavorites.contains)) {
+      _favoritesRevision += 1;
       favorites = {...favorites}..removeAll(removeFavorites);
-      await _prefs?.setStringList('okiok_favorites', favorites.toList());
+      _favoriteListings = _favoriteListings.where((l) => !removeFavorites.contains(l.id)).toList();
+      await _persistFavorites();
     }
     notifyListeners();
   }
@@ -686,15 +792,27 @@ class AppState extends ChangeNotifier {
 
   Future<void> toggleFavorite(String id) async {
     final was = favorites.contains(id);
+    final generation = _sessionGeneration;
+    final ownerId = user?.id;
+    final prevFavorites = favorites;
+    final prevListings = _favoriteListings;
     final next = Set<String>.of(favorites);
+    List<Listing> nextList = List.of(_favoriteListings);
     if (was) {
       next.remove(id);
+      nextList.removeWhere((l) => l.id == id);
     } else {
       next.add(id);
+      final source = _findListingById(id);
+      if (source != null) {
+        nextList = [source, ...nextList.where((l) => l.id != id)];
+      }
     }
     favorites = next;
+    _favoriteListings = nextList;
+    _favoritesRevision += 1;
     notifyListeners();
-    await _prefs?.setStringList('okiok_favorites', favorites.toList());
+    await _persistFavorites();
     if (!was) unawaited(RuStoreReview.recordAction());
     if (isAuthed) {
       try {
@@ -704,7 +822,15 @@ class AppState extends ChangeNotifier {
           await api.addFavorite(id);
         }
       } catch (_) {
-        // Оптимистичное локальное состояние сохраняем; синхронизируемся позже.
+        // Сервер не принял изменение — откатываем оптимистичное состояние,
+        // чтобы избранное в приложении совпадало с вебом и сервером.
+        if (generation == _sessionGeneration && user?.id == ownerId) {
+          favorites = prevFavorites;
+          _favoriteListings = prevListings;
+          _favoritesRevision += 1;
+          notifyListeners();
+          await _persistFavorites();
+        }
       }
     }
   }
@@ -761,19 +887,29 @@ class AppState extends ChangeNotifier {
 
   Future<void> forgotPassword(String email) => api.forgotPassword(email);
 
+  Future<void> resetPassword(String token, String password) =>
+      api.resetPassword(token, password);
+
   Future<void> _applyAuth(String t, User u) async {
+    final generation = ++_sessionGeneration;
     token = t;
     api.token = t;
     user = u;
     pendingEmail = null;
     _pendingPassword = null;
     await _prefs?.setString('board_token', t);
+    if (generation != _sessionGeneration) return;
+    // У каждого аккаунта своё сохранённое избранное; затем его заменит
+    // серверный список, чтобы удалённое в вебе не возвращалось.
+    await _loadFavoritesForCurrentUser();
+    if (generation != _sessionGeneration) return;
     connectWs();
-    await _syncUserContent();
     notifyListeners();
+    await _syncUserContent(generation, u.id);
   }
 
   Future<void> signOut() async {
+    final generation = ++_sessionGeneration;
     // Отвязываем push-токен ДО сброса сессии: иначе запрос уходит без
     // Authorization и устройство продолжает получать уведомления старого
     // аккаунта (актуально для общего устройства).
@@ -801,45 +937,70 @@ class AppState extends ChangeNotifier {
     transactions = const [];
     walletLoaded = false;
     walletBalance = 0;
+    favorites = <String>{};
+    _favoriteListings = const [];
+    _favoritesRevision += 1;
+    if (generation != _sessionGeneration) return;
     await _prefs?.remove('board_token');
+    if (generation != _sessionGeneration) return;
+    // Возвращаем гостевые отметки этого устройства (если они были до входа).
+    await _loadFavoritesForCurrentUser();
+    if (generation != _sessionGeneration) return;
     notifyListeners();
   }
 
-  Future<void> _syncUserContent() async {
-    if (token == null) return;
+  Future<void> _syncUserContent(int generation, String userId) async {
+    bool current() => generation == _sessionGeneration && token != null && user?.id == userId;
+    if (!current()) return;
     try {
-      final uid = user?.id;
-      if (uid != null && uid.isNotEmpty) {
-        final rows = await api.fetchUserListings(uid);
-        final byId = {for (final l in listings) l.id: l};
-        for (final l in rows.map(Listing.fromJson)) {
-          byId[l.id] = l;
-        }
+      final rows = await api.fetchUserListings(userId);
+      if (!current()) return;
+      final byId = {for (final l in listings) l.id: l};
+      for (final l in rows.map(Listing.fromJson)) {
+        byId[l.id] = l;
+      }
+      listings = byId.values.toList();
+    } catch (_) {}
+    if (!current()) return;
+    final favRevision = _favoritesRevision;
+    try {
+      final rows = await api.fetchFavorites();
+      if (!current()) return;
+      // Если пользователь успел переключить избранное во время загрузки,
+      // не затираем его свежий выбор устаревшим ответом.
+      if (favRevision == _favoritesRevision) {
+        final parsed = rows.map(Listing.fromJson).where((l) => l.id.isNotEmpty).toList();
+        final byId = {for (final l in listings) l.id: l, for (final l in parsed) l.id: l};
         listings = byId.values.toList();
+        _favoriteListings = parsed;
+        favorites = parsed.map((l) => l.id).toSet();
+        await _persistFavorites();
       }
     } catch (_) {}
-    try {
-      final favs = await api.fetchFavorites();
-      favorites = {...favorites, ...favs};
-      await _prefs?.setStringList('okiok_favorites', favorites.toList());
-    } catch (_) {}
+    if (!current()) return;
     try {
       final rows = await api.fetchConversations();
+      if (!current()) return;
       conversations = rows.map(Conversation.fromJson).toList();
       conversationsLoaded = true;
     } catch (_) {}
+    if (!current()) return;
     try {
       final rows = await api.fetchNotifications();
+      if (!current()) return;
       notifications = rows.map(AppNotification.fromJson).toList();
       notificationsLoaded = true;
     } catch (_) {}
+    if (!current()) return;
     try {
       final w = await api.fetchWallet();
+      if (!current()) return;
       final tx = w['transactions'] is List ? ApiClient.asList(w['transactions']) : ApiClient.asList(w);
       transactions = tx.map(WalletTransaction.fromJson).toList();
       walletBalance = asDouble(w['balance'] ?? w['wallet_balance'], 0);
       walletLoaded = true;
     } catch (_) {}
+    if (!current()) return;
     notifyListeners();
   }
 
@@ -1222,6 +1383,12 @@ class AppState extends ChangeNotifier {
   }
 
   // ─────────────────────────────── Кошелёк ───────────────────────────────
+
+  /// Принудительно перечитывает кошелёк (например, после возврата с оплаты).
+  Future<void> refreshWallet() async {
+    walletLoaded = false;
+    await ensureWallet();
+  }
 
   Future<void> ensureWallet() async {
     if (walletLoaded) return;

@@ -39,7 +39,16 @@ String? resolvePushLink(String link, String type) {
   }
   final uri = Uri.tryParse(path);
   if (uri != null && uri.hasScheme) {
-    path = uri.path + (uri.hasQuery ? '?${uri.query}' : '');
+    // Поддерживаем и обычные пути сайта, и старые hash-ссылки из писем
+    // (`https://okiok.ru/#/reset-password?token=...`).
+    final fragment = uri.fragment.startsWith('/')
+        ? uri.fragment
+        : (uri.fragment.startsWith('#/') ? uri.fragment.substring(1) : '');
+    if ((uri.path.isEmpty || uri.path == '/') && fragment.isNotEmpty) {
+      path = fragment;
+    } else {
+      path = uri.path + (uri.hasQuery ? '?${uri.query}' : '');
+    }
   }
   if (path == '/admin' || path.startsWith('/admin/') || path.startsWith('/admin?')) {
     // Админские ссылки ведут в разделы приложения; старый формат

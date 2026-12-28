@@ -22,6 +22,9 @@ class SearchFilters {
     this.onlyWithPhoto = false,
     this.onlyCompany = false,
     this.featuredOnly = false,
+    this.companyId = '',
+    this.seller = '',
+    this.verifiedOnly = false,
   });
 
   final String categorySlug;
@@ -32,6 +35,9 @@ class SearchFilters {
   final bool onlyWithPhoto;
   final bool onlyCompany;
   final bool featuredOnly;
+  final String companyId;
+  final String seller;
+  final bool verifiedOnly;
 
   bool get hasAny =>
       city.isNotEmpty ||
@@ -40,7 +46,10 @@ class SearchFilters {
       condition.isNotEmpty ||
       onlyWithPhoto ||
       onlyCompany ||
-      featuredOnly;
+      featuredOnly ||
+      companyId.isNotEmpty ||
+      seller.isNotEmpty ||
+      verifiedOnly;
 
   SearchFilters copyWith({
     String? categorySlug,
@@ -51,6 +60,9 @@ class SearchFilters {
     bool? onlyWithPhoto,
     bool? onlyCompany,
     bool? featuredOnly,
+    String? companyId,
+    String? seller,
+    bool? verifiedOnly,
   }) =>
       SearchFilters(
         categorySlug: categorySlug ?? this.categorySlug,
@@ -61,6 +73,9 @@ class SearchFilters {
         onlyWithPhoto: onlyWithPhoto ?? this.onlyWithPhoto,
         onlyCompany: onlyCompany ?? this.onlyCompany,
         featuredOnly: featuredOnly ?? this.featuredOnly,
+        companyId: companyId ?? this.companyId,
+        seller: seller ?? this.seller,
+        verifiedOnly: verifiedOnly ?? this.verifiedOnly,
       );
 }
 
@@ -85,17 +100,23 @@ class _SearchPageState extends State<SearchPage> {
 
   String get _titleOverride => (widget.args['title'] ?? '').toString();
 
+  SearchFilters _filtersFromArgs() => SearchFilters(
+        categorySlug: (widget.args['categorySlug'] ?? '').toString(),
+        city: (widget.args['city'] ?? '').toString(),
+        minPrice: (widget.args['minPrice'] ?? '').toString(),
+        maxPrice: (widget.args['maxPrice'] ?? '').toString(),
+        condition: (widget.args['condition'] ?? '').toString(),
+        featuredOnly: asBool(widget.args['featured']),
+        onlyCompany: asBool(widget.args['companyOnly']),
+        companyId: (widget.args['companyId'] ?? '').toString(),
+        seller: (widget.args['seller'] ?? '').toString(),
+        verifiedOnly: asBool(widget.args['verifiedOnly']),
+      );
+
   @override
   void initState() {
     super.initState();
-    _filters = SearchFilters(
-      categorySlug: (widget.args['categorySlug'] ?? '').toString(),
-      city: (widget.args['city'] ?? '').toString(),
-      minPrice: (widget.args['minPrice'] ?? '').toString(),
-      maxPrice: (widget.args['maxPrice'] ?? '').toString(),
-      featuredOnly: asBool(widget.args['featured']),
-      onlyCompany: asBool(widget.args['companyOnly']),
-    );
+    _filters = _filtersFromArgs();
     _sort = (widget.args['sort'] ?? 'new').toString();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _load();
@@ -109,14 +130,7 @@ class _SearchPageState extends State<SearchPage> {
   void didUpdateWidget(covariant SearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.args != widget.args) {
-      _filters = SearchFilters(
-        categorySlug: (widget.args['categorySlug'] ?? '').toString(),
-        city: (widget.args['city'] ?? '').toString(),
-        minPrice: (widget.args['minPrice'] ?? '').toString(),
-        maxPrice: (widget.args['maxPrice'] ?? '').toString(),
-        featuredOnly: asBool(widget.args['featured']),
-        onlyCompany: asBool(widget.args['companyOnly']),
-      );
+      _filters = _filtersFromArgs();
       _sort = (widget.args['sort'] ?? 'new').toString();
       _load();
     }
@@ -137,6 +151,10 @@ class _SearchPageState extends State<SearchPage> {
       onlyWithPhoto: _filters.onlyWithPhoto,
       onlyCompany: _filters.onlyCompany,
       featuredOnly: _filters.featuredOnly,
+      condition: _filters.condition,
+      companyId: _filters.companyId,
+      seller: _filters.seller,
+      verifiedOnly: _filters.verifiedOnly,
     );
     if (!mounted) return;
     setState(() {

@@ -336,12 +336,22 @@ class ApiClient {
     return map['data'] is Map ? asMap(map['data']) : map;
   }
 
+  Future<Map<String, dynamic>> verifyEmailToken(String token) async {
+    final json = await send('POST', '/auth/verify-email', body: {'token': token.trim()});
+    final map = asMap(json);
+    return map['data'] is Map ? asMap(map['data']) : map;
+  }
+
   Future<void> resendCode(String email) async {
     await send('POST', '/auth/resend-code', body: {'email': email.trim()});
   }
 
   Future<void> forgotPassword(String email) async {
     await send('POST', '/auth/forgot-password', body: {'email': email.trim()});
+  }
+
+  Future<void> resetPassword(String token, String password) async {
+    await send('POST', '/auth/reset-password', body: {'token': token.trim(), 'password': password});
   }
 
   Future<Map<String, dynamic>> me() async {
@@ -358,9 +368,20 @@ class ApiClient {
 
   // ──────────────────────────────── Избранное ────────────────────────────────
 
-  Future<List<String>> fetchFavorites() async {
-    final list = asList(await send('GET', '/favorites'));
-    return list.map((e) => (e['listing_id'] ?? e['id'] ?? (e['listing'] is Map ? (e['listing'] as Map)['id'] : ''))?.toString() ?? '').where((e) => e.isNotEmpty).toList();
+  /// Полные записи избранных объявлений (сервер возвращает `l.*` вместе с
+  /// `favorite_id` / `favorited_at`), чтобы список не зависел от общей ленты.
+  Future<List<Map<String, dynamic>>> fetchFavorites() async {
+    final all = <Map<String, dynamic>>[];
+    var offset = 0;
+    const limit = 200;
+    for (var page = 0; page < 50; page += 1) {
+      final json = asMap(await send('GET', '/favorites', query: {'limit': limit, 'offset': offset}));
+      final list = asList(json['favorites'] ?? json);
+      all.addAll(list.map(asMap).where((m) => (m['id'] ?? m['listing_id']) != null));
+      if (json['has_more'] != true || list.isEmpty) break;
+      offset += list.length;
+    }
+    return all;
   }
 
   Future<void> addFavorite(String listingId) async {

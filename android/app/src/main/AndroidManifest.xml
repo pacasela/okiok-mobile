@@ -45,6 +45,15 @@
                 <action android:name="ru.okiok.mobile.OPEN"/>
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
+            <!-- App Links: ссылки https://okiok.ru/... открываются в приложении.
+                 Верификация — через /.well-known/assetlinks.json на сайте. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="okiok.ru"/>
+                <data android:scheme="https" android:host="www.okiok.ru"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

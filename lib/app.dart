@@ -25,10 +25,13 @@ import 'pages/listing_detail_page.dart';
 import 'pages/messages_page.dart';
 import 'pages/not_found_page.dart';
 import 'pages/notifications_page.dart';
+import 'pages/payment_result_page.dart';
 import 'pages/pricing_page.dart';
+import 'pages/reset_password_page.dart';
 import 'pages/saved_searches_page.dart';
 import 'pages/search_page.dart';
 import 'pages/shops_page.dart';
+import 'pages/verify_email_page.dart';
 import 'pages/static_page.dart';
 import 'pages/store_page.dart';
 import 'pages/stores_page.dart';
@@ -366,6 +369,42 @@ bool _flag(Object? value) => value == true || value == 'true' || value == '1';
 
 String _string(Object? value) => value == null ? '' : value.toString();
 
+/// Параметры поиска из query-строки ссылки. Принимает и веб-формат
+/// (`price_min`, `price_max`, `company_only`, `condition`, `seller`,
+/// `verified`), и прежние мобильные имена (`minPrice`, `maxPrice`, `company`).
+Map<String, dynamic> searchArgsFromQuery(
+  Map<String, String> query, {
+  Map<String, dynamic> extra = const {},
+}) {
+  final priceMin = _string(query['price_min']).isNotEmpty
+      ? _string(query['price_min'])
+      : (_string(query['min']).isNotEmpty ? _string(query['min']) : _string(query['minPrice']));
+  final priceMax = _string(query['price_max']).isNotEmpty
+      ? _string(query['price_max'])
+      : (_string(query['max']).isNotEmpty ? _string(query['max']) : _string(query['maxPrice']));
+  final companyOnly = _flag(query['company_only']) ||
+      _flag(query['company']) ||
+      _flag(query['companyOnly']);
+  return <String, dynamic>{
+    if (_string(query['q']).isNotEmpty) 'query': query['q'],
+    if (_string(query['query']).isNotEmpty) 'query': query['query'],
+    if (_string(query['city']).isNotEmpty) 'city': query['city'],
+    'sort': _string(query['sort']).isNotEmpty ? query['sort'] : 'new',
+    if (_flag(query['featured'])) 'featured': true,
+    if (companyOnly) 'companyOnly': true,
+    if (_string(query['company']).isNotEmpty && !companyOnly) 'companyId': query['company'],
+    if (_flag(query['verified'])) 'verifiedOnly': true,
+    if (_string(query['condition']).isNotEmpty) 'condition': query['condition'],
+    if (_string(query['seller']).isNotEmpty) 'seller': query['seller'],
+    if (_flag(query['filters']) || query['filters'] == 'open') 'openFilters': true,
+    if (_string(query['title']).isNotEmpty) 'title': query['title'],
+    if (_string(query['category']).isNotEmpty) 'categorySlug': query['category'],
+    if (priceMin.isNotEmpty) 'minPrice': priceMin,
+    if (priceMax.isNotEmpty) 'maxPrice': priceMax,
+    ...extra,
+  };
+}
+
 /// `/category/:slug`, `/product/:slug` → сегменты, либо `null`.
 List<String>? _segmentsOf(String path) {
   final clean = path.replaceAll(RegExp(r'/+'), '/');
@@ -395,36 +434,26 @@ Route<dynamic> _buildRoute(RouteSettings settings) {
   } else if (isPath('/forgot')) {
     page = AuthPage(mode: 'forgot', nextRoute: nextRoute);
   } else if (isPath('/reset-password')) {
-    // В мобильном порте восстановление идёт через тот же экран «Забыли пароль?».
-    page = AuthPage(mode: 'forgot', nextRoute: nextRoute);
+    // Ссылка из письма: /reset-password?token=... (в т.ч. старый hash-формат).
+    page = ResetPasswordPage(token: _string(query['token']).isNotEmpty ? _string(query['token']) : _string(arguments['token']));
   } else if (isPath('/verify-email')) {
-    page = AuthPage(mode: 'signin', nextRoute: nextRoute);
+    // Ссылка из письма: ?token=... (новый формат) или ?email=...&code=... (старый).
+    page = VerifyEmailPage(
+      token: _string(query['token']).isNotEmpty ? _string(query['token']) : _string(arguments['token']),
+      email: _string(query['email']).isNotEmpty ? _string(query['email']) : _string(arguments['email']),
+      code: _string(query['code']).isNotEmpty ? _string(query['code']) : _string(arguments['code']),
+    );
+  } else if (isPath('/payment-success')) {
+    page = const PaymentResultPage(success: true);
+  } else if (isPath('/payment-error')) {
+    page = const PaymentResultPage(success: false);
   } else if (isPath('/search')) {
-    final args = <String, dynamic>{
-      if (_string(query['q']).isNotEmpty) 'query': query['q'],
-      if (_string(query['city']).isNotEmpty) 'city': query['city'],
-      'sort': query['sort'] ?? 'new',
-      if (query['featured'] == 'true') 'featured': true,
-      if (query['company'] == '1') 'companyOnly': true,
-      if (_flag(query['filters']) || query['filters'] == 'open') 'openFilters': true,
-      if (_string(query['title']).isNotEmpty) 'title': query['title'],
-      if (_string(query['category']).isNotEmpty) 'categorySlug': query['category'],
-      if (_string(query['minPrice']).isNotEmpty) 'minPrice': query['minPrice'],
-      if (_string(query['maxPrice']).isNotEmpty) 'maxPrice': query['maxPrice'],
-      ...arguments,
-    };
-    page = SearchPage(args: args);
+    page = SearchPage(args: searchArgsFromQuery(query, extra: arguments));
   } else if (isPath('/saved-searches')) {
     page = const SavedSearchesPage();
   } else if (segments.length == 2 && segments[0] == 'category') {
     final slug = segments[1];
-    final args = <String, dynamic>{
-      'categorySlug': slug,
-      if (_string(query['city']).isNotEmpty) 'city': query['city'],
-      'sort': query['sort'] ?? 'new',
-      ...arguments,
-    };
-    page = SearchPage(args: args);
+    page = SearchPage(args: searchArgsFromQuery(query, extra: {'categorySlug': slug, ...arguments}));
   } else if (segments.length == 2 && segments[0] == 'product') {
     page = ListingDetailPage(slug: segments[1]);
   } else if (isPath('/create')) {
@@ -441,6 +470,9 @@ Route<dynamic> _buildRoute(RouteSettings settings) {
     page = const CatalogPage();
   } else if (segments.length == 3 && segments[0] == 'company' && segments[1] == 'join') {
     page = CompanyJoinPage(code: segments[2]);
+  } else if (segments.length == 4 && segments[0] == 'company' && segments[2] == 'join') {
+    // Веб-ссылка приглашения: /company/<companyId>/join/<code>.
+    page = CompanyJoinPage(code: segments[3]);
   } else if (segments.length == 2 && segments[0] == 'company' && segments[1] == 'edit') {
     page = const CompanyEditPage();
   } else if (segments.length == 2 && segments[0] == 'company') {
