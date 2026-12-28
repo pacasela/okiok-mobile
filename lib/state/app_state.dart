@@ -1434,7 +1434,7 @@ class AppState extends ChangeNotifier {
     double? oldPrice,
     required Category category,
     required String city,
-    String condition = 'good',
+    String condition = '',
     String? phone,
     String? district,
     List<String> images = const [],
@@ -1498,7 +1498,7 @@ class AppState extends ChangeNotifier {
     double? oldPrice,
     required Category category,
     required String city,
-    String condition = 'good',
+    String condition = '',
     String? phone,
     String? district,
     List<String> images = const [],
@@ -1526,7 +1526,9 @@ class AppState extends ChangeNotifier {
       if (video.isNotEmpty) 'video_url': video,
       'status': 'pending',
       'condition': condition,
-      'phone': phone,
+      // Пустая строка (как в вебе) очищает телефон; null сервер трактует
+      // как «не менять поле».
+      'phone': phone ?? '',
       'district': district,
       'hide_phone': hidePhone,
       'type': prev?.type ?? 'regular',

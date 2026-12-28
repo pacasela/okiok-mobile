@@ -359,4 +359,56 @@ void main() {
     expect(l.condition, 'used');
     expect(l.companyIsVerified, isTrue);
   });
+
+  test('AppState: condition по умолчанию пустой, пустой телефон очищается при правке', () async {
+    final bodies = <String, Map<String, dynamic>>{};
+    final api = ApiClient(
+      baseUrl: 'https://cms.example.test/api',
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (request.method == 'POST' && path.endsWith('/listings')) {
+          bodies['create'] = jsonDecode(request.body) as Map<String, dynamic>;
+          return _json(_listingRow('new-1', 'Новое'));
+        }
+        if (request.method == 'PATCH' && path.contains('/listings/')) {
+          bodies['update'] = jsonDecode(request.body) as Map<String, dynamic>;
+          return _json(_listingRow('l-1', 'Обновлённое'));
+        }
+        if (path.endsWith('/settings')) return _json({});
+        if (path.endsWith('/categories')) return _json([]);
+        if (path.endsWith('/listings/featured')) return _json([]);
+        if (path.endsWith('/listings')) return _json([]);
+        if (path.endsWith('/companies')) return _json([]);
+        if (path.endsWith('/geography')) return _json({'regions': []});
+        return _json({'error': 'not found'}, status: 404);
+      }),
+    );
+    SharedPreferences.setMockInitialValues({});
+    final state = AppState(api: api);
+    await state.init();
+    final cat = Category(id: 'cat-1', name: 'Электроника', slug: 'electronics');
+
+    await state.createListing(
+      title: 'Новое',
+      description: 'Описание',
+      price: 1000,
+      category: cat,
+      city: 'Москва',
+    );
+    expect(bodies['create']?['condition'], '');
+    expect(bodies['create']?['type'], 'regular');
+    expect(bodies['create']?['price'], 1000);
+
+    await state.updateListing(
+      'l-1',
+      title: 'Обновлённое',
+      description: 'Описание',
+      price: 1000,
+      category: cat,
+      city: 'Москва',
+      phone: null,
+    );
+    expect(bodies['update']?['condition'], '');
+    expect(bodies['update']?['phone'], '');
+  });
 }

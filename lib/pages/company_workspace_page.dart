@@ -1985,7 +1985,6 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
     final flags = <String>[
       if (member['can_manage_products'] == true) 'Товары',
       if (member['can_manage_listings'] == true) 'Объявления',
-      if (member['can_manage_orders'] == true) 'Заказы',
       if (member['can_manage_stories'] == true) 'Шопсы',
       if (member['can_respond_reviews'] == true) 'Отзывы',
     ];
@@ -2520,7 +2519,6 @@ class _MemberRightsSheetState extends State<_MemberRightsSheet> {
   static const _flags = <(String, String)>[
     ('can_manage_products', 'Товары и категории'),
     ('can_manage_listings', 'Объявления'),
-    ('can_manage_orders', 'Заказы'),
     ('can_manage_stories', 'Шопсы и посты'),
     ('can_respond_reviews', 'Ответы на отзывы'),
   ];
