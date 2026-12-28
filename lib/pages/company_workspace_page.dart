@@ -1049,7 +1049,7 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
       if (_isOwner)
         (Icons.star_outline_rounded, 'Услуги и продвижение', 'Тарифы, реклама, сроки', () => _goTo('promo'))
       else
-        (Icons.star_outline_rounded, 'Услуги и продвижение', 'Тарифы и реклама', () => Navigator.of(context).pushNamed('/pricing')),
+        (Icons.star_outline_rounded, 'Услуги и продвижение', 'Тарифы и реклама', () => Navigator.of(context).pushNamed('/pricing?tab=company')),
       (Icons.notifications_none_rounded, 'Уведомления', 'Важное по компании', () => _goTo('notifications')),
     ];
     return OkiCard(
@@ -1831,7 +1831,7 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
           c,
           'analytics',
           actionLabel: error.toLowerCase().contains('не подключена') ? 'Подключить' : null,
-          onAction: error.toLowerCase().contains('не подключена') ? () => Navigator.of(context).pushNamed('/pricing') : null,
+          onAction: error.toLowerCase().contains('не подключена') ? () => Navigator.of(context).pushNamed('/pricing?tab=company') : null,
         )
       else ...[
         _metricsWrap(c, [
@@ -2271,10 +2271,10 @@ class _CompanyWorkspacePageState extends State<CompanyWorkspacePage> {
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: () => Navigator.of(context).pushNamed('/pricing'),
+              onPressed: () => Navigator.of(context).pushNamed('/pricing?tab=company'),
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(42)),
               icon: const Icon(Icons.star_outline_rounded, size: 17),
-              label: const Text('Выбрать услугу'),
+              label: const Text('Выбрать пакет'),
             ),
             if (active.isEmpty) ...[
               const SizedBox(height: 6),
@@ -2635,7 +2635,8 @@ class _InviteMemberDialogState extends State<_InviteMemberDialog> {
 }
 
 /// Раздел «AI-помощник» кабинета компании (владелец):
-/// услуга `co_ai_bot`, настройки, статистика и тестовый чат с GigaChat.
+/// доступ по пакетам «Продвинутый»/«Премиум», настройки, статистика
+/// и тестовый чат с GigaChat.
 class _AiBotPanel extends StatefulWidget {
   const _AiBotPanel({required this.companyId});
 
@@ -2663,7 +2664,6 @@ class _AiBotPanelState extends State<_AiBotPanel> {
 
   bool _loading = true;
   bool _failed = false;
-  bool _buying = false;
   bool _saving = false;
   bool _testBusy = false;
   Map<String, dynamic> _data = const {};
@@ -2722,32 +2722,8 @@ class _AiBotPanelState extends State<_AiBotPanel> {
 
   bool get _active => _data['active'] == true;
   bool get _canEdit => _data['can_edit'] == true;
-  Map<String, dynamic>? get _service =>
-      _data['service'] is Map ? Map<String, dynamic>.from(_data['service'] as Map) : null;
   Map<String, dynamic> get _stats =>
       _data['stats'] is Map ? Map<String, dynamic>.from(_data['stats'] as Map) : const {};
-
-  Future<void> _connect() async {
-    final service = _service;
-    if (service == null || _buying) return;
-    setState(() => _buying = true);
-    try {
-      final state = context.read<AppState>();
-      final res = await state.buyService(
-        name: 'AI-помощник в чате',
-        price: asDouble(service['price']),
-        serviceId: '${service['id'] ?? ''}',
-        companyId: widget.companyId,
-      );
-      if (!mounted) return;
-      showOkiToast(context, res.message, error: !res.ok);
-      if (res.ok) await _load();
-    } catch (e) {
-      if (mounted) showOkiToast(context, errorMessage(e), error: true);
-    } finally {
-      if (mounted) setState(() => _buying = false);
-    }
-  }
 
   Future<void> _save() async {
     if (_saving || !_canEdit || !_active) return;
@@ -2862,13 +2838,10 @@ class _AiBotPanelState extends State<_AiBotPanel> {
       );
     }
 
-    final service = _service;
     final enabled = _canEdit && _active;
     final stats = _stats;
     final replies = asInt(stats['replies_30d']);
     final conversations = asInt(stats['conversations_30d']);
-    final price = service == null ? 0.0 : asDouble(service['price']);
-    final days = asInt(service?['duration_days']);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2894,7 +2867,7 @@ class _AiBotPanelState extends State<_AiBotPanel> {
                       children: [
                         Text('AI-помощник в чате', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: c.text)),
                         const SizedBox(height: 2),
-                        Text('Бот отвечает покупателям от лица магазина на базе GigaChat.', style: TextStyle(fontSize: 12, height: 1.4, color: c.muted)),
+                        Text('Бот отвечает покупателям от лица магазина на базе GigaChat. Входит в пакеты «Продвинутый» и «Премиум».', style: TextStyle(fontSize: 12, height: 1.4, color: c.muted)),
                       ],
                     ),
                   ),
@@ -2924,22 +2897,13 @@ class _AiBotPanelState extends State<_AiBotPanel> {
                   style: TextStyle(fontSize: 12.5, height: 1.45, color: c.muted),
                 ),
               ],
-              if (service != null) ...[
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: _buying ? null : _connect,
-                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(42)),
-                  icon: _buying
-                      ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : Icon(_active ? Icons.autorenew_rounded : Icons.auto_awesome_outlined, size: 17),
-                  label: Text(_active
-                      ? 'Продлить за ${formatPrice(price)}'
-                      : 'Подключить за ${formatPrice(price)} / $days дн.'),
-                ),
-              ] else if (!_active) ...[
-                const SizedBox(height: 8),
-                Text('Услуга временно недоступна.', style: TextStyle(fontSize: 12, color: c.muted)),
-              ],
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: () => Navigator.of(context).pushNamed('/pricing?tab=company'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(42)),
+                icon: Icon(_active ? Icons.autorenew_rounded : Icons.auto_awesome_outlined, size: 17),
+                label: Text(_active ? 'Продлить пакет' : 'Выбрать пакет'),
+              ),
             ],
           ),
         ),

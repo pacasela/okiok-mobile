@@ -434,7 +434,7 @@ Route<dynamic> _buildRoute(RouteSettings settings) {
   } else if (segments.length == 2 && segments[0] == 'promote') {
     page = PricingPage(promoteId: segments[1]);
   } else if (isPath('/pricing')) {
-    page = const PricingPage();
+    page = PricingPage(initialTab: query['tab'] == 'company' ? 'company' : null);
   } else if (isPath('/contacts') || isPath('/offer') || isPath('/privacy') || isPath('/user-agreement') || isPath('/rules')) {
     page = StaticPage(path: path);
   } else if (isPath('/catalog')) {

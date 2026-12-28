@@ -98,17 +98,6 @@ class _DashboardPageState extends State<DashboardPage> {
 
   // ─────────────────────────── Действия ───────────────────────────
 
-  Future<void> _boost(Listing l) async {
-    try {
-      await context.read<AppState>().boostListing(l.id);
-      if (!mounted) return;
-      showOkiToast(context, 'Объявление поднято');
-    } catch (e) {
-      if (!mounted) return;
-      showOkiToast(context, errorMessage(e), error: true);
-    }
-  }
-
   Future<void> _confirmDelete(Listing l) async {
     final c = context.oki;
     final ok = await showDialog<bool>(
@@ -975,7 +964,6 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Widget _listingRow(OkiColors c, AppState state, Listing l) {
-    final active = l.status == 'active' || l.status == 'boosted';
     final statusColor = l.status == 'pending'
         ? (c.warning, c.warningBg)
         : l.status == 'rejected' || l.status == 'blocked'
@@ -1047,14 +1035,8 @@ class _DashboardPageState extends State<DashboardPage> {
           Row(
             children: [
               _action(c, Icons.edit_outlined, 'Изменить', () => Navigator.of(context).pushNamed('/create')),
-              _action(c, Icons.arrow_upward_rounded, active ? 'Поднять' : 'Поднять', () {
-                if (l.status == 'pending') {
-                  showOkiToast(context, 'Объявление ещё на модерации', error: true);
-                  return;
-                }
-                _boost(l);
-              }),
-              _action(c, Icons.star_outline_rounded, 'Продвинуть', () => Navigator.of(context).pushNamed('/pricing')),
+              _action(c, Icons.arrow_upward_rounded, 'Поднять', () => Navigator.of(context).pushNamed('/promote/${l.id}')),
+              _action(c, Icons.star_outline_rounded, 'Продвинуть', () => Navigator.of(context).pushNamed('/promote/${l.id}')),
               _action(c, Icons.delete_outline_rounded, 'Удалить', () => _confirmDelete(l), danger: true),
             ],
           ),
@@ -2201,25 +2183,25 @@ class _DashboardPageState extends State<DashboardPage> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              Text(
+                'Входит в пакеты «Продвинутый» и «Премиум». Пакет активирует рекламу магазина на главной и другие возможности компании.',
+                style: TextStyle(fontSize: 12.5, height: 1.45, color: c.muted),
+              ),
               const SizedBox(height: 13),
               Row(
                 children: [
-                  _miniStat(c, '2 990 ₽', 'стоимость'),
-                  _miniStat(c, '7 дней', 'срок'),
+                  _miniStat(c, 'от 2 490 ₽', 'пакет'),
+                  _miniStat(c, '30 дней', 'срок'),
                   _miniStat(c, formatPrice(state.walletLoaded ? state.walletBalance : 0.0), 'баланс'),
                 ],
               ),
               const SizedBox(height: 13),
               FilledButton.icon(
-                onPressed: () {
-                  // Реклама оформляется на сервере через платную услугу; локальная
-                  // «покупка» без запроса только вводила пользователя в заблуждение.
-                  Navigator.of(context).pushNamed('/pricing');
-                  showOkiToast(context, 'Выберите услугу «Реклама магазина на главной»');
-                },
+                onPressed: () => Navigator.of(context).pushNamed('/pricing?tab=company'),
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
                 icon: const Icon(Icons.campaign_outlined, size: 18),
-                label: const Text('Купить рекламу'),
+                label: const Text('Выбрать пакет'),
               ),
             ],
           ),

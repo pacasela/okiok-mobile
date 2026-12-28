@@ -1247,12 +1247,6 @@ class AppState extends ChangeNotifier {
 
   // ─────────────────────────────── Кабинет ───────────────────────────────
 
-  Future<void> boostListing(String id) async {
-    await api.send('POST', '/listings/$id/promote', body: {'type': 'boost'});
-    listings = listings.map((l) => l.id == id ? l.copyWith(status: 'boosted') : l).toList();
-    notifyListeners();
-  }
-
   Future<void> deleteListing(String id) async {
     await api.deleteListing(id);
     await forgetListing(id);

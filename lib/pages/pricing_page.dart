@@ -52,39 +52,74 @@ String _daysLabel(int days) {
   return '$n дней';
 }
 
-/// Платные услуги и продвижение (`PricingPage.tsx`): сегмент «Для объявлений /
-/// Для компаний», тарифы, отдельные услуги, адрес магазина и оплата с баланса.
-class PricingPage extends StatefulWidget {
-  const PricingPage({super.key, this.promoteId});
+/// Описание услуг для карточек тарифов (совпадает с веб-версией).
+const Map<String, List<String>> _codeFeatures = {
+  'bump': ['Поднятие в топ выдачи', 'Больше просмотров', 'Эффект сразу'],
+  'highlight': ['Яркая рамка карточки', 'Выделяется среди конкурентов', 'Повышение кликабельности'],
+  'vip': ['Золотой бейдж VIP', 'Приоритет в поиске', 'Особое оформление'],
+  'urgent': ['Пометка «Срочно»', 'Привлекает внимание', 'Быстрый результат'],
+  'story': ['Публикация на 24 часа', 'Видна всем пользователям', 'Привлекает подписчиков'],
+  'pkg_basic': ['Ускоренная проверка компании', 'Поднятие в топ ×2', 'Выделение цветом ×3', 'До 50 объявлений'],
+  'pkg_advanced': [
+    'Всё из «Базовый»',
+    'Безлимит объявлений',
+    'VIP-магазин',
+    'SEO-ссылка',
+    'AI-помощник в чате',
+    'Реклама магазина на главной',
+    'Бусты: топ ×2, выделение ×3',
+  ],
+  'pkg_premium': ['Всё из «Продвинутый»', 'Премиум-витрина', 'Расширенная аналитика', 'Приоритет в каталоге', 'Бусты: топ ×2, выделение ×3'],
+};
 
+/// Объявление компании (магазина) продвигается пакетами, а не услугами физлиц.
+bool _isCompanyListing(Listing l) =>
+    l.companyId != null ||
+    (l.companySlug != null && l.companySlug!.isNotEmpty) ||
+    l.sellerRole == 'business';
+
+/// Платные услуги и продвижение (`PricingPage.tsx`): сегмент «Для объявлений /
+/// Для компаний», тарифы, пакеты и оплата с баланса. Поштучные услуги для
+/// компаний не продаются — только пакеты; домен — отдельный раздел в вебе.
+class PricingPage extends StatefulWidget {
+  const PricingPage({super.key, this.promoteId, this.initialTab});
+
+  /// Объявление, с которого пользователь нажал «Продвинуть».
   final String? promoteId;
+
+  /// Вкладка при открытии `/pricing?tab=company`.
+  final String? initialTab;
 
   @override
   State<PricingPage> createState() => _PricingPageState();
 }
 
 class _PricingPageState extends State<PricingPage> {
-  String _tab = 'individual';
+  late String _tab = widget.initialTab == 'company' ? 'company' : 'individual';
   String? _buyingKey;
   String? _successKey;
 
   bool _servicesLoaded = false;
   bool _servicesLoading = false;
   List<_Service>? _apiIndividual;
-  List<_Service>? _apiCompany;
   List<_Service> _apiPackages = const [];
   Map<String, dynamic>? _packageMatrix;
   bool _matrixLoading = false;
+
+  Listing? _promoteListing;
+  bool _promoteResolved = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadServices();
+      if (!mounted) return;
+      _loadServices();
+      _resolvePromoteListing();
     });
   }
 
-  /// Загружает каталог услуг из API (`GET /services`).
+  /// Загружает каталог услуг из API (`GET /services`): только физлица и пакеты.
   Future<void> _loadServices() async {
     if (_servicesLoaded || _servicesLoading || !mounted) return;
     final state = context.read<AppState>();
@@ -95,7 +130,6 @@ class _PricingPageState extends State<PricingPage> {
     try {
       final rows = await state.api.fetchServices();
       final individual = <_Service>[];
-      final company = <_Service>[];
       final packages = <_Service>[];
       for (final row in rows) {
         final rawCode = '${row['code'] ?? ''}';
@@ -104,18 +138,16 @@ class _PricingPageState extends State<PricingPage> {
         if (rawCode.isEmpty || rawCode == 'story' || rawCode == 'co_domain_rent' || rawCode == 'co_domain_buy') continue;
         final svc = _fromApiService(row);
         switch (svc.target) {
-          case 'company':
-            company.add(svc);
           case 'package':
             packages.add(svc);
-          default:
+          case 'individual':
             individual.add(svc);
+          // Поштучные company-услуги не продаются (internal дочерние услуги пакетов).
         }
       }
       if (!mounted) return;
       setState(() {
         _apiIndividual = individual.isEmpty ? null : individual;
-        _apiCompany = company.isEmpty ? null : company;
         _apiPackages = packages;
         _servicesLoading = false;
       });
@@ -123,6 +155,34 @@ class _PricingPageState extends State<PricingPage> {
       if (!mounted) return;
       setState(() => _servicesLoading = false);
     }
+  }
+
+  /// При переходе с «Продвинуть» подгружаем исходное объявление: по нему
+  /// выбираем раздел (компания → пакеты) и подсвечиваем его в модалке выбора.
+  Future<void> _resolvePromoteListing() async {
+    final promoteId = widget.promoteId;
+    if (promoteId == null) {
+      _promoteResolved = true;
+      return;
+    }
+    final state = context.read<AppState>();
+    Listing? found;
+    try {
+      final row = await state.api.fetchListingById(promoteId);
+      if (row != null) found = Listing.fromJson(row);
+    } catch (_) {}
+    for (final l in [...state.listings, ...state.myListings]) {
+      if (l.id == promoteId) {
+        found = l;
+        break;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _promoteListing = found;
+      _promoteResolved = true;
+      if (found != null && _isCompanyListing(found)) _tab = 'company';
+    });
   }
 
   _Service _fromApiService(Map<String, dynamic> s) {
@@ -154,6 +214,8 @@ class _PricingPageState extends State<PricingPage> {
     try {
       _packageMatrix ??= await state.api.fetchPackageMatrix();
       if (!mounted) return;
+      // Убираем спиннер до показа шторки, иначе он крутится за ней вечно.
+      setState(() => _matrixLoading = false);
       await showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
@@ -170,7 +232,9 @@ class _PricingPageState extends State<PricingPage> {
 
   void _requireAuth() {
     showOkiToast(context, 'Войдите, чтобы купить услугу', error: true);
-    final next = widget.promoteId != null ? '/promote/${widget.promoteId}' : '/pricing';
+    final next = widget.promoteId != null
+        ? '/promote/${widget.promoteId}'
+        : (_tab == 'company' ? '/pricing?tab=company' : '/pricing');
     Navigator.of(context).pushNamed('/signin', arguments: {'next': next});
   }
 
@@ -220,6 +284,9 @@ class _PricingPageState extends State<PricingPage> {
       if (result.ok) _successKey = key;
     });
     showOkiToast(context, result.message, error: !result.ok);
+    if (result.ok && widget.promoteId != null && mounted) {
+      Navigator.of(context).pushReplacementNamed('/dashboard');
+    }
   }
 
   /// Услуга для объявления: `POST /services/buy` с выбранным объявлением.
@@ -259,25 +326,55 @@ class _PricingPageState extends State<PricingPage> {
     await _submitPurchase(state, service, key: 'co:${service.code}', companyId: company.id, seoSlug: seoSlug);
   }
 
+  /// Модалка выбора объявления показывается всегда — в том числе при переходе
+  /// с кнопки «Продвинуть» из конкретного объявления: исходное стоит первым
+  /// и подсвечено (паритет с веб-версией).
   Future<void> _pickListingAndBuy(AppState state, _Service service) async {
     if (!state.isLoggedIn) {
       _requireAuth();
       return;
     }
-    if (widget.promoteId != null) {
-      await _buyIndividual(state, service, listingId: widget.promoteId);
-      return;
+    final uid = state.user?.id;
+    List<Listing> active;
+    if (uid != null && uid.isNotEmpty) {
+      try {
+        final rows = await state.api.fetchUserListings(uid);
+        active = rows.map(Listing.fromJson)
+            .where((l) => (l.status == 'active' || l.status == 'boosted') && !_isCompanyListing(l))
+            .toList();
+      } catch (_) {
+        active = state.myListings
+            .where((l) => (l.status == 'active' || l.status == 'boosted') && !_isCompanyListing(l))
+            .toList();
+      }
+    } else {
+      active = const [];
     }
-    final my = state.myListings;
-    if (my.isEmpty) {
-      showOkiToast(context, 'Сначала создайте объявление, чтобы продвигать его', error: true);
+    Listing? origin;
+    if (_promoteListing != null && !_isCompanyListing(_promoteListing!)) {
+      for (final l in active) {
+        if (l.id == _promoteListing!.id) {
+          origin = l;
+          break;
+        }
+      }
+    }
+    final rest = active.where((l) => l.id != origin?.id).toList();
+    final ordered = [if (origin != null) origin, ...rest].take(20).toList();
+    if (!mounted) return;
+    if (ordered.isEmpty) {
+      showOkiToast(context, 'У вас нет активных объявлений', error: true);
       return;
     }
     final picked = await showModalBottomSheet<Listing>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => _PickListingSheet(service: service, listings: my),
+      builder: (_) => _PickListingSheet(
+        service: service,
+        listings: ordered,
+        originId: origin?.id,
+      ),
     );
     if (picked != null && mounted) {
       await _buyIndividual(state, service, listingId: picked.id);
@@ -287,9 +384,9 @@ class _PricingPageState extends State<PricingPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.oki;
-    final state = context.watch<AppState>();
     final promote = widget.promoteId;
-    final tab = promote != null ? 'individual' : _tab;
+    final resolving = promote != null && !_promoteResolved;
+    final loading = _servicesLoading || resolving;
 
     return AppShell(
       activePath: '/pricing',
@@ -324,11 +421,19 @@ class _PricingPageState extends State<PricingPage> {
             promote != null ? 'Выберите услугу для продвижения' : 'Продвижение объявлений и услуги для компаний',
             style: TextStyle(fontSize: 13.5, color: c.muted),
           ),
+          if (_promoteListing != null) ...[
+            const SizedBox(height: 14),
+            _promoteBanner(c, _promoteListing!),
+          ],
           const SizedBox(height: 16),
           if (promote == null) _segmented(c),
           const SizedBox(height: 16),
-          if (promote != null && state.myListings.isNotEmpty) _promoteBanner(c, state, promote),
-          if (tab == 'individual') ..._buildIndividual(c, state, promote) else ..._buildCompany(c, state),
+          if (loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
+            )
+          else if (_tab == 'individual') ..._buildIndividual(c) else ..._buildCompany(c),
           const SizedBox(height: 22),
           OkiCard(
             padding: const EdgeInsets.all(14),
@@ -403,15 +508,7 @@ class _PricingPageState extends State<PricingPage> {
     );
   }
 
-  Widget _promoteBanner(OkiColors c, AppState state, String promoteId) {
-    Listing? found;
-    for (final l in state.listings) {
-      if (l.id == promoteId) {
-        found = l;
-        break;
-      }
-    }
-    if (found == null) return const SizedBox.shrink();
+  Widget _promoteBanner(OkiColors c, Listing found) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: OkiCard(
@@ -432,6 +529,11 @@ class _PricingPageState extends State<PricingPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(
+                    _isCompanyListing(found) ? 'Объявление компании' : 'Выбранное объявление',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.muted),
+                  ),
+                  const SizedBox(height: 2),
                   Text(found.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text)),
                   const SizedBox(height: 3),
                   Text(formatPrice(found.price, found.currency), style: TextStyle(fontSize: 12.5, color: c.primary, fontWeight: FontWeight.w700)),
@@ -444,15 +546,8 @@ class _PricingPageState extends State<PricingPage> {
     );
   }
 
-  List<Widget> _buildIndividual(OkiColors c, AppState state, String? promoteId) {
-    if (_servicesLoading) {
-      return const [
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
-        ),
-      ];
-    }
+  List<Widget> _buildIndividual(OkiColors c) {
+    final state = context.read<AppState>();
     final services = _apiIndividual ?? const <_Service>[];
     if (services.isEmpty) return [_servicesUnavailable(c)];
     return [
@@ -460,13 +555,14 @@ class _PricingPageState extends State<PricingPage> {
         _planCard(
           c: c,
           icon: svc.icon,
-          iconFilled: false,
+          iconFilled: svc.rawCode == 'vip',
+          badge: svc.rawCode == 'vip' ? 'Популярное' : null,
           name: svc.name,
           description: svc.description,
           price: formatPrice(svc.price),
           period: '/ ${_daysLabel(svc.days)}',
-          features: const [],
-          featured: false,
+          features: _codeFeatures[svc.rawCode] ?? const [],
+          featured: svc.rawCode == 'vip',
           busy: _buyingKey == 'ind:${svc.code}',
           done: _successKey == 'ind:${svc.code}',
           buttonLabel: 'Купить',
@@ -478,121 +574,52 @@ class _PricingPageState extends State<PricingPage> {
     ];
   }
 
-  List<Widget> _buildCompany(OkiColors c, AppState state) {
-    final companyServices = _apiCompany ?? const <_Service>[];
-    final hasContent = _apiPackages.isNotEmpty || companyServices.isNotEmpty;
+  /// Компаниям продаются только пакеты услуг; поштучные `co_*` остаются
+  /// внутренними дочерними услугами пакетов и в каталоге не показываются.
+  List<Widget> _buildCompany(OkiColors c) {
+    final state = context.read<AppState>();
+    if (_apiPackages.isEmpty) return [_servicesUnavailable(c)];
     return [
-      if (_servicesLoading) ...[
-        const SizedBox(height: 14),
-        const Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
-      ] else if (!hasContent) ...[
-        const SizedBox(height: 12),
-        _servicesUnavailable(c),
-      ] else ...[
-        if (_apiPackages.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: Text('Пакеты услуг', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: c.text)),
-              ),
-              TextButton.icon(
-                onPressed: _matrixLoading ? null : _openPackageMatrix,
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, 34),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                ),
-                icon: _matrixLoading
-                    ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: c.primary))
-                    : const Icon(Icons.grid_view_rounded, size: 15),
-                label: const Text('Сравнить'),
-              ),
-            ],
+      const SizedBox(height: 6),
+      Row(
+        children: [
+          Expanded(
+            child: Text('Пакеты услуг', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: c.text)),
           ),
-          const SizedBox(height: 12),
-        ],
-        for (final pkg in _apiPackages) ...[
-          _planCard(
-            c: c,
-            icon: Icons.workspace_premium_rounded,
-            iconFilled: false,
-            name: pkg.name,
-            description: pkg.description,
-            price: formatPrice(pkg.price),
-            period: '/ ${_daysLabel(pkg.days)}',
-            features: const [],
-            featured: false,
-            busy: _buyingKey == 'co:${pkg.code}',
-            done: _successKey == 'co:${pkg.code}',
-            buttonLabel: 'Оформить пакет',
-            doneLabel: 'Активировано',
-            onTap: () => _buyCompany(state, pkg),
+          TextButton.icon(
+            onPressed: _matrixLoading ? null : _openPackageMatrix,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 34),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            icon: _matrixLoading
+                ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: c.primary))
+                : const Icon(Icons.grid_view_rounded, size: 15),
+            label: const Text('Сравнить'),
           ),
-          const SizedBox(height: 10),
         ],
-        if (companyServices.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text('Отдельные услуги', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: c.text)),
-          const SizedBox(height: 12),
-        ],
-        for (final svc in companyServices) ...[
-        OkiCard(
-          padding: const EdgeInsets.all(15),
-          radius: 18,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(color: c.primaryContainer, borderRadius: BorderRadius.circular(12)),
-                child: Icon(svc.icon, size: 20, color: c.onContainer),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(svc.name, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: c.text)),
-                    const SizedBox(height: 3),
-                    Text(svc.description, style: TextStyle(fontSize: 12.5, height: 1.5, color: c.muted)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Text(formatPrice(svc.price), style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: c.primary)),
-                        const SizedBox(width: 9),
-                        Text(_daysLabel(svc.days), style: TextStyle(fontSize: 11.5, color: c.muted)),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 38,
-                      child: FilledButton.tonal(
-                        onPressed: _buyingKey == 'co:${svc.code}' ? null : () => _buyCompany(state, svc),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 38),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                        ),
-                        child: Text(
-                          _buyingKey == 'co:${svc.code}'
-                              ? 'Обработка…'
-                              : _successKey == 'co:${svc.code}'
-                                  ? 'Готово'
-                                  : 'Купить',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+      ),
+      const SizedBox(height: 12),
+      for (final pkg in _apiPackages) ...[
+        _planCard(
+          c: c,
+          icon: pkg.icon,
+          iconFilled: pkg.rawCode == 'pkg_advanced' || pkg.rawCode == 'pkg_premium',
+          badge: pkg.rawCode == 'pkg_premium' ? 'Лучший выбор' : (pkg.rawCode == 'pkg_advanced' ? 'Популярное' : null),
+          name: pkg.name,
+          description: pkg.description,
+          price: formatPrice(pkg.price),
+          period: '/ ${_daysLabel(pkg.days)}',
+          features: _codeFeatures[pkg.rawCode] ?? const [],
+          featured: pkg.rawCode == 'pkg_advanced' || pkg.rawCode == 'pkg_premium',
+          busy: _buyingKey == 'co:${pkg.code}',
+          done: _successKey == 'co:${pkg.code}',
+          buttonLabel: 'Оформить пакет',
+          doneLabel: 'Активировано',
+          onTap: () => _buyCompany(state, pkg),
         ),
         const SizedBox(height: 10),
-      ],
       ],
     ];
   }
@@ -732,10 +759,11 @@ class _PricingPageState extends State<PricingPage> {
 }
 
 class _PickListingSheet extends StatelessWidget {
-  const _PickListingSheet({required this.service, required this.listings});
+  const _PickListingSheet({required this.service, required this.listings, this.originId});
 
   final _Service service;
   final List<Listing> listings;
+  final String? originId;
 
   @override
   Widget build(BuildContext context) {
@@ -776,9 +804,13 @@ class _PickListingSheet extends StatelessWidget {
               separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (context, i) {
                 final l = listings[i];
+                final isOrigin = originId != null && originId == l.id;
                 return Material(
                   color: c.low,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: c.outline)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: isOrigin ? c.primary : c.outline, width: isOrigin ? 1.5 : 1),
+                  ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () => Navigator.of(context).pop(l),
@@ -804,6 +836,10 @@ class _PickListingSheet extends StatelessWidget {
                                 Text(l.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text)),
                                 const SizedBox(height: 3),
                                 Text(formatPrice(l.price, l.currency), style: TextStyle(fontSize: 12.5, color: c.primary, fontWeight: FontWeight.w700)),
+                                if (isOrigin) ...[
+                                  const SizedBox(height: 4),
+                                  Text('Исходное объявление', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: c.primary)),
+                                ],
                               ],
                             ),
                           ),
@@ -983,6 +1019,10 @@ class _PackageMatrixSheet extends StatelessWidget {
             ),
           ),
         );
+      }
+      if (type == 'count') {
+        final n = asInt(value);
+        return textCell(n > 0 ? '×$n' : '—', color: n <= 0 ? c.muted : null);
       }
       return textCell(value?.toString() ?? '—');
     }

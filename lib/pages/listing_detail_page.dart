@@ -384,7 +384,9 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
         isFav: isFav,
         onFavorite: _toggleFavorite,
         onChat: _startChat,
-        onPromote: () => Navigator.of(context).pushNamed('/pricing'),
+        onPromote: () => Navigator.of(context).pushNamed(
+              isCompany ? '/pricing?tab=company' : '/promote/${l.id}',
+            ),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -697,7 +699,7 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
             ],
           ),
           const SizedBox(height: 16),
-          if (isOwner) ..._ownerActions(l) else ..._buyerActions(l, isFav: isFav),
+          if (isOwner) ..._ownerActions(l, isCompany) else ..._buyerActions(l, isFav: isFav),
         ],
       ),
     );
@@ -751,7 +753,7 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
     }
   }
 
-  List<Widget> _ownerActions(Listing l) {
+  List<Widget> _ownerActions(Listing l, bool isCompany) {
     final c = context.oki;
     return [
       Text('Это ваше объявление — можно отредактировать или продвинуть.', style: TextStyle(fontSize: 13, height: 1.4, color: c.muted)),
@@ -764,7 +766,9 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
       ),
       const SizedBox(height: 9),
       OutlinedButton.icon(
-        onPressed: () => Navigator.of(context).pushNamed('/pricing'),
+        onPressed: () => Navigator.of(context).pushNamed(
+              isCompany ? '/pricing?tab=company' : '/promote/${l.id}',
+            ),
         style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), backgroundColor: c.low),
         icon: const Icon(Icons.bolt_rounded, size: 18),
         label: const Text('Продвинуть объявление'),
