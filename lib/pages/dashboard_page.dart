@@ -1034,7 +1034,7 @@ class _DashboardPageState extends State<DashboardPage> {
           const SizedBox(height: 8),
           Row(
             children: [
-              _action(c, Icons.edit_outlined, 'Изменить', () => Navigator.of(context).pushNamed('/create')),
+              _action(c, Icons.edit_outlined, 'Изменить', () => Navigator.of(context).pushNamed('/edit/${l.id}')),
               _action(c, Icons.arrow_upward_rounded, 'Поднять', () => Navigator.of(context).pushNamed('/promote/${l.id}')),
               _action(c, Icons.star_outline_rounded, 'Продвинуть', () => Navigator.of(context).pushNamed('/promote/${l.id}')),
               _action(c, Icons.delete_outline_rounded, 'Удалить', () => _confirmDelete(l), danger: true),

@@ -27,7 +27,7 @@ class MainActivity : FlutterActivity() {
         requestNotificationPermission()
         // Повторное создание Activity (поворот, смена темы) не должно заново
         // открывать раздел из старого push-intent.
-        if (savedInstanceState == null) handlePushIntent(intent)
+        if (savedInstanceState == null) captureInitialIntent(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -63,7 +63,19 @@ class MainActivity : FlutterActivity() {
         handlePushIntent(intent)
     }
 
-    /** Передаёт deep link из push-уведомления в Flutter (если приложение уже запущено). */
+    /**
+     * Холодный старт из ссылки (App Link / push): сохраняем payload до того, как
+     * Flutter зарегистрирует обработчик канала. Раньше при уже созданном канале
+     * вызов onPushClick терялся, и переход по ссылке не срабатывал.
+     */
+    private fun captureInitialIntent(intent: Intent?) {
+        if (intent == null) return
+        val link = extractLink(intent) ?: return
+        pendingLink = link
+        pendingType = intent.getStringExtra("type") ?: ""
+    }
+
+    /** Передаёт deep link в уже запущенное приложение (onNewIntent). */
     private fun handlePushIntent(intent: Intent?) {
         if (intent == null) return
         val link = extractLink(intent) ?: return

@@ -14,6 +14,7 @@ import 'core/rustore_update.dart';
 import 'widgets/common.dart';
 import 'pages/admin/admin_page.dart';
 import 'pages/auth_page.dart';
+import 'pages/auto_replies_page.dart';
 import 'pages/catalog_page.dart';
 import 'pages/chat_page.dart';
 import 'pages/company_page.dart';
@@ -30,6 +31,7 @@ import 'pages/pricing_page.dart';
 import 'pages/reset_password_page.dart';
 import 'pages/saved_searches_page.dart';
 import 'pages/search_page.dart';
+import 'pages/seo_landing_page.dart';
 import 'pages/shops_page.dart';
 import 'pages/verify_email_page.dart';
 import 'pages/static_page.dart';
@@ -451,11 +453,15 @@ Route<dynamic> _buildRoute(RouteSettings settings) {
     page = SearchPage(args: searchArgsFromQuery(query, extra: arguments));
   } else if (isPath('/saved-searches')) {
     page = const SavedSearchesPage();
+  } else if (isPath('/auto-replies')) {
+    page = const AutoRepliesPage();
   } else if (segments.length == 2 && segments[0] == 'category') {
     final slug = segments[1];
     page = SearchPage(args: searchArgsFromQuery(query, extra: {'categorySlug': slug, ...arguments}));
   } else if (segments.length == 2 && segments[0] == 'product') {
     page = ListingDetailPage(slug: segments[1]);
+  } else if (segments.length == 2 && segments[0] == 'l') {
+    page = SeoLandingPage(slug: segments[1]);
   } else if (isPath('/create')) {
     page = const _AuthGate(nextRoute: '/create', child: CreateListingPage());
   } else if (segments.length == 2 && segments[0] == 'edit') {

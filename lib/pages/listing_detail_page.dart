@@ -14,6 +14,7 @@ import '../theme/tokens.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/listing_card.dart';
+import '../widgets/reviews_section.dart';
 
 /// Страница объявления OkiOk:
 /// галерея с полноэкранным просмотром и зумом, крупная цена, действия,
@@ -428,6 +429,10 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
                   _specsCard(l, isCompany: isCompany),
                   const SizedBox(height: 16),
                   _locationCard(l),
+                  if ((l.companyId ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    OkiReviewsSection(targetType: 'listing', targetId: l.id),
+                  ],
                 ],
               ),
             ),
@@ -469,6 +474,10 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
         _sellerCard(l, isCompany: isCompany),
         const SizedBox(height: 14),
         _locationCard(l),
+        if ((l.companyId ?? '').isNotEmpty) ...[
+          const SizedBox(height: 16),
+          OkiReviewsSection(targetType: 'listing', targetId: l.id),
+        ],
         const SizedBox(height: 14),
         _safetyCard(),
         ..._similarSection(c),

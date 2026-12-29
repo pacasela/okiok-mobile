@@ -35,9 +35,14 @@ class ApiClient {
       };
 
   Uri _uri(String path, [Map<String, dynamic>? query]) {
-    final clean = <String, String>{};
+    final clean = <String, dynamic>{};
     query?.forEach((k, v) {
       if (v == null) return;
+      if (v is Iterable) {
+        final values = v.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+        if (values.isNotEmpty) clean[k] = values;
+        return;
+      }
       final s = v.toString();
       if (s.isEmpty) return;
       clean[k] = s;
@@ -170,6 +175,119 @@ class ApiClient {
 
   Future<List<Map<String, dynamic>>> fetchCategories() async => asList(await send('GET', '/categories'));
 
+  /// `GET /seo-landings/:slug` — публичная SEO-посадочная (`/l/:slug`).
+  Future<Map<String, dynamic>?> fetchSeoLanding(String slug) async {
+    try {
+      final json = asMap(await send('GET', '/seo-landings/${Uri.encodeComponent(slug)}'));
+      final landing = json['landing'];
+      return landing is Map ? asMap(landing) : (json['id'] != null ? json : null);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> trackSeoLandingView(String slug) async {
+    try {
+      await send('POST', '/seo-landings/${Uri.encodeComponent(slug)}/view', body: const {});
+    } catch (_) {
+      // Счётчик просмотров не критичен для страницы.
+    }
+  }
+
+  /// `GET /home-config` — настройки блоков главной из админки (конструктор).
+  Future<Map<String, dynamic>> fetchHomeConfig() async =>
+      asMap(await send('GET', '/home-config'));
+
+  /// `GET /services/shop-companies` — блок «Шопы» на главной (с ротацией).
+  Future<List<Map<String, dynamic>>> fetchShopCompanies({int limit = 12}) async {
+    final json = asMap(await send('GET', '/services/shop-companies', query: {'limit': limit}));
+    return asList(json['companies'] ?? json);
+  }
+
+  /// `GET /services/premium-companies` — премиум-магазины для главной.
+  Future<List<Map<String, dynamic>>> fetchPremiumCompanies() async {
+    final json = asMap(await send('GET', '/services/premium-companies'));
+    return asList(json['companies'] ?? json);
+  }
+
+  /// `GET /listings` с серверной фильтрацией и пагинацией: возвращает
+  /// `{listings, total, page, totalPages}`. Параметры категории уходят как
+  /// `filters[key]`, `filters[key_min]`, `filters[key_max]` (как в вебе).
+  Future<Map<String, dynamic>> fetchListingsPage({
+    String? query,
+    String? categorySlug,
+    String? city,
+    String? sort,
+    bool? featured,
+    bool excludeFeatured = false,
+    num? priceMin,
+    num? priceMax,
+    String condition = '',
+    String companyId = '',
+    bool companyOnly = false,
+    String sellerType = '',
+    bool verifiedOnly = false,
+    Map<String, dynamic> categoryFilters = const {},
+    String sortBy = '',
+    String sortDir = 'desc',
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final params = <String, dynamic>{
+      'q': query,
+      'search': query,
+      'categorySlug': categorySlug,
+      'city': city,
+      'sort': sort,
+      'featured': featured == true ? 'true' : null,
+      if (excludeFeatured) 'excludeFeatured': 'true',
+      if (priceMin != null) 'priceMin': priceMin,
+      if (priceMax != null) 'priceMax': priceMax,
+      if (condition.trim().isNotEmpty) 'condition': condition.trim(),
+      if (companyId.trim().isNotEmpty) 'companyId': companyId.trim(),
+      if (companyOnly) 'companyOnly': 'true',
+      if (sellerType.trim().isNotEmpty) 'sellerType': sellerType.trim(),
+      if (verifiedOnly) 'verified': '1',
+      if (sortBy.trim().isNotEmpty) 'sortBy': sortBy.trim(),
+      if (sortBy.trim().isNotEmpty) 'sortDir': sortDir,
+      'page': page,
+      'limit': limit,
+    };
+    for (final entry in categoryFilters.entries) {
+      final key = entry.key;
+      final raw = entry.value;
+      if (key.isEmpty || raw == null || raw == '') continue;
+      if (raw is bool) {
+        if (raw) params['filters[$key]'] = 'true';
+        continue;
+      }
+      if (raw is Iterable) {
+        final values = raw.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+        if (values.isNotEmpty) params['filters[$key]'] = values;
+        continue;
+      }
+      if (raw is Map) {
+        final min = raw['min']?.toString() ?? '';
+        final max = raw['max']?.toString() ?? '';
+        if (min.isNotEmpty) params['filters[${key}_min]'] = min;
+        if (max.isNotEmpty) params['filters[${key}_max]'] = max;
+        continue;
+      }
+      final value = raw.toString().trim();
+      if (value.isEmpty || value == 'false') continue;
+      params['filters[$key]'] = value;
+    }
+    final raw = await send('GET', '/listings', query: params);
+    final rows = raw is List ? asList(raw) : asList(asMap(raw)['listings'] ?? raw);
+    final json = raw is Map ? asMap(raw) : <String, dynamic>{'total': rows.length, 'page': page};
+    return <String, dynamic>{
+      'listings': rows,
+      'total': int.tryParse('${json['total']}') ?? rows.length,
+      'page': int.tryParse('${json['page']}') ?? page,
+      'totalPages': int.tryParse('${json['totalPages']}') ?? 1,
+    };
+  }
+
   Future<List<Map<String, dynamic>>> fetchListings({
     String? query,
     String? categorySlug,
@@ -180,18 +298,57 @@ class ApiClient {
     int page = 1,
     int limit = 24,
   }) async {
-    final json = await send('GET', '/listings', query: {
-      'q': query,
-      'search': query,
-      'category': categorySlug,
-      'city': city,
-      'sort': sort,
-      'featured': featured == true ? 'true' : null,
-      if (excludeFeatured) 'excludeFeatured': 'true',
-      'page': page,
-      'limit': limit,
+    final result = await fetchListingsPage(
+      query: query,
+      categorySlug: categorySlug,
+      city: city,
+      sort: sort,
+      featured: featured,
+      excludeFeatured: excludeFeatured,
+      page: page,
+      limit: limit,
+    );
+    return (result['listings'] as List).cast<Map<String, dynamic>>();
+  }
+
+  /// `GET /classification/categories/:id/attributes` — определения
+  /// характеристик категории (для фильтров поиска).
+  Future<List<Map<String, dynamic>>> fetchCategoryAttributes(String categoryId) async {
+    final json = asMap(await send('GET', '/classification/categories/${Uri.encodeComponent(categoryId)}/attributes'));
+    return asList(json['attributes'] ?? json);
+  }
+
+  /// `GET /listings/current` — сохранённый черновик (общий или для объявления).
+  Future<Map<String, dynamic>?> fetchListingDraft({String? listingId}) async {
+    final json = asMap(await send('GET', '/listings/current', query: {
+      if (listingId != null && listingId.isNotEmpty) 'listing_id': listingId,
+    }));
+    final draft = json['draft'];
+    return draft is Map ? asMap(draft) : null;
+  }
+
+  /// `PUT /listings/current` — автосохранение черновика.
+  Future<Map<String, dynamic>?> saveListingDraft({
+    required Map<String, dynamic> payload,
+    required String step,
+    String? listingId,
+    String? companyId,
+  }) async {
+    final json = asMap(await send('PUT', '/listings/current', body: {
+      'payload': payload,
+      'step': step,
+      'listing_id': listingId,
+      'company_id': companyId,
+    }));
+    final draft = json['draft'];
+    return draft is Map ? asMap(draft) : null;
+  }
+
+  /// `DELETE /listings/current` — очистить черновик после публикации.
+  Future<void> deleteListingDraft({String? listingId}) async {
+    await send('DELETE', '/listings/current', query: {
+      if (listingId != null && listingId.isNotEmpty) 'listing_id': listingId,
     });
-    return asList(json);
   }
 
   /// `GET /listings/user/:userId` — объявления пользователя.
@@ -600,6 +757,25 @@ class ApiClient {
     await send('POST', '/notifications/read-all');
   }
 
+  // ─────────────────────────────── Автоответы ───────────────────────────────
+
+  Future<List<Map<String, dynamic>>> fetchAutoReplies() async =>
+      asList(await send('GET', '/auto-replies'));
+
+  Future<Map<String, dynamic>> createAutoReply({required String trigger, required String response}) async {
+    final json = asMap(await send('POST', '/auto-replies', body: {'trigger': trigger.trim(), 'response': response.trim(), 'is_active': true}));
+    return json['data'] is Map ? asMap(json['data']) : json;
+  }
+
+  Future<Map<String, dynamic>> updateAutoReply(String id, Map<String, dynamic> patch) async {
+    final json = asMap(await send('PATCH', '/auto-replies/${Uri.encodeComponent(id)}', body: patch));
+    return json['data'] is Map ? asMap(json['data']) : json;
+  }
+
+  Future<void> deleteAutoReply(String id) async {
+    await send('DELETE', '/auto-replies/${Uri.encodeComponent(id)}');
+  }
+
   // ──────────────────────────────── Отзывы ────────────────────────────────
 
   /// `GET /reviews/:targetType/:targetId` (`getReviews` из веб-версии).
@@ -613,6 +789,52 @@ class ApiClient {
   Future<Map<String, dynamic>> fetchRatingAggregate(String targetType, String targetId) async {
     final map = asMap(await send('GET', '/reviews/${Uri.encodeComponent(targetType)}/${Uri.encodeComponent(targetId)}/aggregate'));
     return map['aggregate'] is Map ? asMap(map['aggregate']) : map;
+  }
+
+  /// `POST /reviews` — оставить отзыв о пользователе, компании или объявлении.
+  Future<Map<String, dynamic>> createReview({
+    required String targetType,
+    required String targetId,
+    required int rating,
+    String title = '',
+    String comment = '',
+  }) async {
+    final map = asMap(await send('POST', '/reviews', body: {
+      'target_type': targetType,
+      'target_id': targetId,
+      'rating': rating,
+      if (title.trim().isNotEmpty) 'title': title.trim(),
+      'comment': comment.trim(),
+    }));
+    return map['review'] is Map ? asMap(map['review']) : map;
+  }
+
+  /// `PATCH /reviews/:id` — редактирование своего отзыва.
+  Future<Map<String, dynamic>> updateReview(
+    String reviewId, {
+    required int rating,
+    String title = '',
+    String comment = '',
+  }) async {
+    final map = asMap(await send('PATCH', '/reviews/${Uri.encodeComponent(reviewId)}', body: {
+      'rating': rating,
+      'title': title.trim(),
+      'comment': comment.trim(),
+    }));
+    return map['review'] is Map ? asMap(map['review']) : map;
+  }
+
+  /// `DELETE /reviews/:id` — удалить свой отзыв (или администратор).
+  Future<void> deleteReview(String reviewId) async {
+    await send('DELETE', '/reviews/${Uri.encodeComponent(reviewId)}');
+  }
+
+  /// `POST /reviews/:id/complain` — пожаловаться на отзыв.
+  Future<void> complainReview(String reviewId, String reason, {String comment = ''}) async {
+    await send('POST', '/reviews/${Uri.encodeComponent(reviewId)}/complain', body: {
+      'reason': reason.trim(),
+      if (comment.trim().isNotEmpty) 'comment': comment.trim(),
+    });
   }
 
   /// `POST /reviews/:id/respond` — ответ компании на отзыв

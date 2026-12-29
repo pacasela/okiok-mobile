@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -129,8 +131,121 @@ class _CreateListingPageState extends State<CreateListingPage> {
   bool _aiGenerating = false;
   bool _aiSuggesting = false;
   List<Map<String, dynamic>> _aiCategorySuggestions = const [];
+  Map<String, String>? _pendingAttrs;
+  Map<String, String>? _pendingAttrDisplay;
+  bool _draftReady = false;
+  Timer? _draftTimer;
 
   bool get _isEdit => widget.editId != null;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final ctrl in [_title, _description, _price, _oldPrice, _district, _phone, _videoUrl]) {
+      ctrl.addListener(_onDraftFieldChanged);
+    }
+  }
+
+  void _onDraftFieldChanged() => _scheduleDraftSave();
+
+  void _scheduleDraftSave() {
+    if (_isEdit || !_draftReady || !mounted) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) unawaited(_saveDraftRemote());
+    });
+  }
+
+  Map<String, dynamic> _draftPayload() {
+    final cat = _selectedCategory();
+    return <String, dynamic>{
+      'title': _title.text,
+      'description': _description.text,
+      'price': _price.text,
+      'old_price': _oldPrice.text,
+      'currency': _currency,
+      'condition': _condition,
+      'city': _city,
+      'district': _district.text,
+      'phone': _phone.text,
+      'video_url': _videoUrl.text,
+      'images': _images,
+      'hide_phone': _hidePhone,
+      'category_path': [for (final c in _categoryChain) {'id': c.id, 'slug': c.slug, 'name': c.name}],
+      if (cat != null) 'category_id': cat.id,
+      if (cat != null) 'category_slug': cat.slug,
+      'attr_values': Map<String, String>.of(_attrValues),
+      'attr_display': Map<String, String>.of(_attrDisplay),
+      'step': _step,
+    };
+  }
+
+  Future<void> _saveDraftRemote() async {
+    if (_isEdit || !mounted) return;
+    final state = context.read<AppState>();
+    if (!state.isLoggedIn) return;
+    try {
+      await state.api.saveListingDraft(payload: _draftPayload(), step: _steps[_step].id);
+    } catch (_) {
+      // Автосохранение не должно мешать заполнению формы.
+    }
+  }
+
+  Future<void> _restoreDraft(AppState state) async {
+    if (!state.isLoggedIn) return;
+    try {
+      final draft = await state.api.fetchListingDraft();
+      if (!mounted || draft == null) return;
+      final raw = draft['payload'];
+      if (raw is! Map) return;
+      final p = Map<String, dynamic>.from(raw);
+      final chain = <Category>[];
+      final rawPath = p['category_path'];
+      if (rawPath is List) {
+        for (final item in rawPath) {
+          if (item is! Map) continue;
+          final slug = '${item['slug'] ?? ''}';
+          final id = '${item['id'] ?? ''}';
+          final found = (slug.isNotEmpty ? state.categoryBySlug(slug) : null) ??
+              (id.isNotEmpty ? state.categoryById(id) : null);
+          if (found != null) chain.add(found);
+        }
+      }
+      final attrsRaw = p['attr_values'];
+      final displayRaw = p['attr_display'];
+      final rawImages = p['images'];
+      setState(() {
+        _title.text = '${p['title'] ?? ''}';
+        _description.text = '${p['description'] ?? ''}';
+        _price.text = '${p['price'] ?? ''}';
+        _oldPrice.text = '${p['old_price'] ?? ''}';
+        _district.text = '${p['district'] ?? ''}';
+        _phone.text = '${p['phone'] ?? ''}';
+        _videoUrl.text = '${p['video_url'] ?? ''}';
+        _currency = _currencySymbols.containsKey('${p['currency']}') ? '${p['currency']}' : 'RUB';
+        _condition = (p['condition'] == 'new' || p['condition'] == 'used') ? '${p['condition']}' : '';
+        final draftCity = '${p['city'] ?? ''}'.trim();
+        _city = draftCity.isNotEmpty ? draftCity : state.city;
+        _hidePhone = p['hide_phone'] == true;
+        _images = rawImages is List
+            ? rawImages.map((e) => '$e').where((e) => e.isNotEmpty).toList()
+            : <String>[];
+        _categoryChain = chain;
+        if (attrsRaw is Map) {
+          _pendingAttrs = attrsRaw.map((k, v) => MapEntry('$k', '$v'));
+        }
+        if (displayRaw is Map) {
+          _pendingAttrDisplay = displayRaw.map((k, v) => MapEntry('$k', '$v'));
+        }
+        final step = int.tryParse('${p['step']}') ?? 0;
+        _step = step.clamp(0, _steps.length - 1);
+        _maxReached = _step;
+      });
+      if (mounted) showOkiToast(context, 'Восстановлен сохранённый черновик');
+    } catch (_) {
+      // Черновик необязателен — продолжаем с пустой формы.
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -168,14 +283,19 @@ class _CreateListingPageState extends State<CreateListingPage> {
       }
     }
     // Нельзя вызывать setState во время фазы построения (didChangeDependencies) —
-    // загрузка схемы характеристик стартует после первого кадра.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadSchema(_selectedCategory());
+    // загрузка схемы и восстановление черновика стартуют после первого кадра.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (!_isEdit) await _restoreDraft(state);
+      if (!mounted) return;
+      _draftReady = true;
+      await _loadSchema(_selectedCategory());
     });
   }
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
     _title.dispose();
     _description.dispose();
     _price.dispose();
@@ -222,9 +342,23 @@ class _CreateListingPageState extends State<CreateListingPage> {
           list.add(m);
         }
       }
+      final pendingAttrs = _pendingAttrs;
+      final pendingDisplay = _pendingAttrDisplay;
+      _pendingAttrs = null;
+      _pendingAttrDisplay = null;
       setState(() {
         _schemaLoading = false;
         _attributes = list;
+        if (pendingAttrs != null && pendingAttrs.isNotEmpty) {
+          _attrValues
+            ..clear()
+            ..addAll(pendingAttrs);
+        }
+        if (pendingDisplay != null && pendingDisplay.isNotEmpty) {
+          _attrDisplay
+            ..clear()
+            ..addAll(pendingDisplay);
+        }
       });
     } catch (_) {
       if (!mounted || _schemaCategoryId != cat.id) return;
@@ -457,6 +591,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
     if (index < 0 || index >= _steps.length || index > _maxReached) return;
     FocusScope.of(context).unfocus();
     setState(() => _step = index);
+    _scheduleDraftSave();
   }
 
   bool get _busyUploading => _uploadingPhotos || _videoUploading;
@@ -484,29 +619,39 @@ class _CreateListingPageState extends State<CreateListingPage> {
       _step = next;
       if (next > _maxReached) _maxReached = next;
     });
+    _scheduleDraftSave();
   }
 
-  Future<void> _publish(AppState state) async {
+  Future<void> _publish(AppState state, {bool asDraft = false}) async {
     if (_busyUploading) {
       showOkiToast(context, 'Дождитесь окончания загрузки файлов', error: true);
       return;
     }
-    final errs = _collectErrors();
-    if (errs.isNotEmpty) {
-      setState(() => _errors = errs);
-      showOkiToast(context, 'Проверьте правильность заполнения', error: true);
-      for (var i = 0; i < _steps.length - 1; i++) {
-        if (_keysForStep(i).any(errs.containsKey)) {
-          setState(() {
-            _step = i;
-            if (i > _maxReached) _maxReached = i;
-          });
-          break;
-        }
-      }
-      return;
-    }
     final category = _selectedCategory();
+    if (asDraft) {
+      // Черновик можно сохранить с неполными данными, но название и категория
+      // нужны, чтобы запись объявления корректно создалась на сервере.
+      if (_title.text.trim().isEmpty || category == null) {
+        showOkiToast(context, 'Для черновика укажите название и категорию', error: true);
+        return;
+      }
+    } else {
+      final errs = _collectErrors();
+      if (errs.isNotEmpty) {
+        setState(() => _errors = errs);
+        showOkiToast(context, 'Проверьте правильность заполнения', error: true);
+        for (var i = 0; i < _steps.length - 1; i++) {
+          if (_keysForStep(i).any(errs.containsKey)) {
+            setState(() {
+              _step = i;
+              if (i > _maxReached) _maxReached = i;
+            });
+            break;
+          }
+        }
+        return;
+      }
+    }
     if (category == null) return;
     final price = double.tryParse(_price.text.trim().replaceAll(',', '.')) ?? 0;
     final oldPrice = double.tryParse(_oldPrice.text.trim().replaceAll(',', '.'));
@@ -540,6 +685,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
           currency: _currency,
           videoUrl: _videoUrl.text.trim(),
           filters: _buildFilters(),
+          status: asDraft ? 'draft' : 'pending',
         );
       } else {
         saved = await state.createListing(
@@ -557,10 +703,22 @@ class _CreateListingPageState extends State<CreateListingPage> {
           currency: _currency,
           videoUrl: _videoUrl.text.trim(),
           filters: _buildFilters(),
+          status: asDraft ? 'draft' : 'pending',
         );
       }
+      // Публикация (или сохранение в черновики) завершена — серверный
+      // автосохранённый черновик больше не нужен.
+      try {
+        await state.api.deleteListingDraft(listingId: _isEdit ? _resolvedEditId : null);
+      } catch (_) {}
+      _draftTimer?.cancel();
       if (!mounted) return;
       setState(() => _saving = false);
+      if (asDraft) {
+        showOkiToast(context, 'Сохранено в черновики');
+        Navigator.of(context).pushReplacementNamed('/dashboard/listings?status=draft');
+        return;
+      }
       showOkiToast(
         context,
         _isEdit
@@ -641,6 +799,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
     } else if (added > 0) {
       showOkiToast(context, added == 1 ? 'Фото загружено' : 'Загружено фото: $added');
     }
+    if (added > 0) _scheduleDraftSave();
   }
 
   /// Выбор видео с устройства и загрузка через `POST /upload` (как `handleVideoFile`).
@@ -679,6 +838,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
 
   void _removeImage(int index) {
     setState(() => _images = [..._images]..removeAt(index));
+    _scheduleDraftSave();
   }
 
   void _moveImage(int index, int dir) {
@@ -691,6 +851,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
       list[next] = tmp;
       _images = list;
     });
+    _scheduleDraftSave();
   }
 
   // ─────────────────────────────── Категория ───────────────────────────────
@@ -703,6 +864,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
       _categoryChain = next;
       _errors = {..._errors}..remove('category');
     });
+    _scheduleDraftSave();
     final selected = _selectedCategory();
     if (selected == null) {
       if (prevId != null) {
@@ -2122,8 +2284,20 @@ class _CreateListingPageState extends State<CreateListingPage> {
 
   Widget _buildActions(OkiColors c, AppState state) {
     final last = _step == _steps.length - 1;
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (last) ...[
+          OutlinedButton.icon(
+            onPressed: _saving ? null : () => _publish(state, asDraft: true),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+            icon: const Icon(Icons.save_outlined, size: 17),
+            label: const Text('В черновики', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(height: 10),
+        ],
+        Row(
+          children: [
         if (_step > 0) ...[
           OutlinedButton.icon(
             onPressed: _saving ? null : () => _goToStep(_step - 1),
@@ -2169,6 +2343,8 @@ class _CreateListingPageState extends State<CreateListingPage> {
               ],
             ),
           ),
+        ),
+          ],
         ),
       ],
     );

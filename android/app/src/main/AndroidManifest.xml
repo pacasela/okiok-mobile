@@ -19,6 +19,11 @@
         <meta-data
             android:name="io.flutter.embedding.android.EnableImpeller"
             android:value="false" />
+        <!-- Deep links (App Links / push) обрабатываем сами в MainActivity
+             через MethodChannel, чтобы не было дублирующей навигации движка. -->
+        <meta-data
+            android:name="flutter_deeplinking_enabled"
+            android:value="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

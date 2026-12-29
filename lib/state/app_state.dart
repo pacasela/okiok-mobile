@@ -64,6 +64,14 @@ class AppState extends ChangeNotifier {
   List<Listing> listings = const [];
   List<Listing> featured = const [];
   List<Company> companies = const [];
+  List<Company> homeShops = const [];
+  List<Company> premiumCompanies = const [];
+  Map<String, dynamic> homeConfig = const {};
+  int homeTotal = 0;
+  int _homePage = 1;
+  int _homeLoadedCount = 0;
+  bool loadingMoreHome = false;
+  bool get homeHasMore => _homeLoadedCount < homeTotal;
 
   /// ID, которые пришли в прошлой успешной загрузке главной. Нужны, чтобы
   /// при обновлении отличить удалённое объявление от записи, загруженной
@@ -368,23 +376,65 @@ class AppState extends ChangeNotifier {
     homeError = null;
     notifyListeners();
     try {
+      Future<Map<String, dynamic>> homePage() async {
+        try {
+          return await api.fetchListingsPage(excludeFeatured: true, page: 1, limit: 20);
+        } catch (_) {
+          return <String, dynamic>{'listings': const <Map<String, dynamic>>[], 'total': 0};
+        }
+      }
+
+      Future<Map<String, dynamic>> homeCfg() async {
+        try {
+          return await api.fetchHomeConfig();
+        } catch (_) {
+          return const <String, dynamic>{};
+        }
+      }
+
+      Future<List<Map<String, dynamic>>> shopList() async {
+        try {
+          return await api.fetchShopCompanies(limit: 12);
+        } catch (_) {
+          return const <Map<String, dynamic>>[];
+        }
+      }
+
+      Future<List<Map<String, dynamic>>> premiumList() async {
+        try {
+          return await api.fetchPremiumCompanies();
+        } catch (_) {
+          return const <Map<String, dynamic>>[];
+        }
+      }
+
       final results = await Future.wait<dynamic>([
         api.fetchSettings(),
         api.fetchCategories(),
         // VIP показываются отдельной каруселью — в общей ленте не дублируем.
-        api.fetchListings(limit: 40, excludeFeatured: true),
+        homePage(),
         api.fetchFeatured(limit: 10),
         api.fetchCompanies(limit: 12),
+        homeCfg(),
+        shopList(),
+        premiumList(),
       ]).timeout(const Duration(seconds: 14));
 
       final remoteSettings = SiteSettings.fromJson(ApiClient.asMap(results[0]));
       final remoteCategories = ApiClient.asList(results[1]).map(Category.fromJson).toList();
-      final remoteListings = ApiClient.asList(results[2]).map(Listing.fromJson).toList();
+      final firstPage = ApiClient.asMap(results[2]);
+      final remoteListings = ApiClient.asList(firstPage['listings']).map(Listing.fromJson).toList();
       final remoteFeatured = ApiClient.asList(results[3]).map(Listing.fromJson).toList();
       final remoteCompanies = ApiClient.asList(results[4]).map(Company.fromJson).where((c) => c.name.isNotEmpty).toList();
+      final remoteShops = ApiClient.asList(results[6]).map(Company.fromJson).where((c) => c.name.isNotEmpty).toList();
+      final remotePremium = ApiClient.asList(results[7]).map(Company.fromJson).where((c) => c.name.isNotEmpty).toList();
 
       settings = remoteSettings;
       categories = _flattenRemoteCategories(remoteCategories);
+      homeConfig = ApiClient.asMap(results[5]);
+      homeTotal = int.tryParse('${firstPage['total']}') ?? remoteListings.length;
+      _homePage = 1;
+      _homeLoadedCount = remoteListings.length;
       // Объединяем с уже загруженными объявлениями (например, своими из
       // восстановленной сессии), чтобы не потерять их при гонке запросов.
       // Но не воскрешаем удалённое: если объявление было в прошлой ленте и
@@ -403,11 +453,40 @@ class AppState extends ChangeNotifier {
       _lastHomeFeedIds = remoteIds;
       featured = remoteFeatured.isNotEmpty ? remoteFeatured : remoteListings.where((l) => l.isFeatured).toList();
       companies = remoteCompanies;
+      homeShops = remoteShops.isEmpty ? remoteCompanies : remoteShops;
+      premiumCompanies = remotePremium;
       unawaited(loadGeography());
     } catch (e) {
       homeError = e is ApiException ? e.message : 'Не удалось загрузить данные. Проверьте подключение к интернету.';
     } finally {
       loadingHome = false;
+      notifyListeners();
+    }
+  }
+
+  /// Догрузка следующей страницы ленты «Новые объявления» на главной.
+  Future<void> loadMoreHome() async {
+    if (loadingMoreHome || !homeHasMore) return;
+    loadingMoreHome = true;
+    notifyListeners();
+    try {
+      final res = await api.fetchListingsPage(excludeFeatured: true, page: _homePage + 1, limit: 20);
+      final rows = (res['listings'] as List).cast<Map<String, dynamic>>().map(Listing.fromJson).toList();
+      final byId = {for (final l in listings) l.id: l};
+      for (final l in rows) {
+        byId[l.id] = l;
+        _lastHomeFeedIds.add(l.id);
+      }
+      listings = byId.values.toList();
+      _homePage += 1;
+      _homeLoadedCount += rows.length;
+      final total = int.tryParse('${res['total']}');
+      if (total != null) homeTotal = total;
+      if (rows.isEmpty) _homeLoadedCount = homeTotal;
+    } catch (_) {
+      // Повторим при следующем нажатии.
+    } finally {
+      loadingMoreHome = false;
       notifyListeners();
     }
   }
@@ -606,6 +685,64 @@ class AppState extends ChangeNotifier {
     return out;
   }
 
+  /// Поиск с серверной фильтрацией (цена, компания, проверенные, характеристики
+  /// категории) и пагинацией. Возвращает страницу и общее число результатов.
+  Future<({List<Listing> listings, int total})> searchListingsPage({
+    String? query,
+    String? categorySlug,
+    String? city,
+    String sort = 'new',
+    double? minPrice,
+    double? maxPrice,
+    bool onlyWithPhoto = false,
+    bool onlyCompany = false,
+    bool featuredOnly = false,
+    String condition = '',
+    String companyId = '',
+    String seller = '',
+    bool verifiedOnly = false,
+    Map<String, dynamic> categoryFilters = const {},
+    int page = 1,
+    int limit = 20,
+  }) async {
+    try {
+      final result = await api.fetchListingsPage(
+        query: query,
+        categorySlug: categorySlug,
+        city: city,
+        sort: sort,
+        featured: featuredOnly,
+        priceMin: minPrice,
+        priceMax: maxPrice,
+        condition: condition,
+        companyId: companyId,
+        companyOnly: onlyCompany,
+        sellerType: seller,
+        verifiedOnly: verifiedOnly,
+        categoryFilters: categoryFilters,
+        page: page,
+        limit: limit,
+      );
+      final rows = (result['listings'] as List).cast<Map<String, dynamic>>();
+      var parsed = rows.map(Listing.fromJson).toList();
+      if (onlyWithPhoto) parsed = parsed.where((l) => l.images.isNotEmpty).toList();
+      return (listings: parsed, total: asInt(result['total'], parsed.length));
+    } catch (_) {
+      // Сеть недоступна — фильтруем уже загруженные объявления.
+      var local = filterListings(
+        query: query, categorySlug: categorySlug, city: city, sort: sort,
+        minPrice: minPrice, maxPrice: maxPrice, onlyWithPhoto: onlyWithPhoto,
+        onlyCompany: onlyCompany, featuredOnly: featuredOnly,
+        condition: condition, companyId: companyId, seller: seller, verifiedOnly: verifiedOnly,
+      );
+      final total = local.length;
+      final start = (page - 1) * limit;
+      final end = start + limit > local.length ? local.length : start + limit;
+      final slice = start >= local.length ? <Listing>[] : local.sublist(start, end);
+      return (listings: slice, total: total);
+    }
+  }
+
   Future<List<Listing>> searchListings({
     String? query,
     String? categorySlug,
@@ -620,32 +757,26 @@ class AppState extends ChangeNotifier {
     String companyId = '',
     String seller = '',
     bool verifiedOnly = false,
+    Map<String, dynamic> categoryFilters = const {},
   }) async {
-    bool matches(Listing l) {
-      if (minPrice != null && l.price < minPrice) return false;
-      if (maxPrice != null && l.price > maxPrice) return false;
-      if (onlyWithPhoto && l.images.isEmpty) return false;
-      if (onlyCompany && l.companyId == null) return false;
-      if (condition.isNotEmpty && l.condition != condition) return false;
-      if (companyId.isNotEmpty && l.companyId != companyId) return false;
-      if (verifiedOnly && !l.companyIsVerified) return false;
-      if (seller == 'private' && (l.companyId != null || l.sellerRole == 'business')) return false;
-      if (seller == 'company' && (l.companyId == null && l.sellerRole != 'business')) return false;
-      return true;
-    }
-
-    try {
-      final rows = await api.fetchListings(query: query, categorySlug: categorySlug, city: city, sort: sort, featured: featuredOnly);
-      return rows.map(Listing.fromJson).where(matches).toList();
-    } catch (_) {
-      // Сеть недоступна — фильтруем уже загруженные объявления.
-      return filterListings(
-        query: query, categorySlug: categorySlug, city: city, sort: sort,
-        minPrice: minPrice, maxPrice: maxPrice, onlyWithPhoto: onlyWithPhoto,
-        onlyCompany: onlyCompany, featuredOnly: featuredOnly,
-        condition: condition, companyId: companyId, seller: seller, verifiedOnly: verifiedOnly,
-      );
-    }
+    final page = await searchListingsPage(
+      query: query,
+      categorySlug: categorySlug,
+      city: city,
+      sort: sort,
+      minPrice: minPrice,
+      maxPrice: maxPrice,
+      onlyWithPhoto: onlyWithPhoto,
+      onlyCompany: onlyCompany,
+      featuredOnly: featuredOnly,
+      condition: condition,
+      companyId: companyId,
+      seller: seller,
+      verifiedOnly: verifiedOnly,
+      categoryFilters: categoryFilters,
+      limit: 50,
+    );
+    return page.listings;
   }
 
   Future<Listing?> fetchListing(String slug) async {
@@ -1445,6 +1576,7 @@ class AppState extends ChangeNotifier {
     bool isUrgent = false,
     bool isHighlighted = false,
     bool isFeatured = false,
+    String status = 'pending',
   }) async {
     final video = videoUrl?.trim() ?? '';
     final payload = <String, dynamic>{
@@ -1457,7 +1589,7 @@ class AppState extends ChangeNotifier {
       'city': city,
       'images': images,
       if (video.isNotEmpty) 'video_url': video,
-      'status': 'pending',
+      'status': status == 'draft' ? 'draft' : 'pending',
       'slug': _slugify(title),
       'condition': condition,
       'hide_phone': hidePhone,
@@ -1509,11 +1641,13 @@ class AppState extends ChangeNotifier {
     String? currency,
     String? videoUrl,
     Map<String, dynamic>? filters,
+    String? status,
   }) async {
     final index = listings.indexWhere((l) => l.id == id);
     final prev = index >= 0 ? listings[index] : null;
     final nextCurrency = currency ?? prev?.currency ?? 'RUB';
     final video = videoUrl?.trim() ?? '';
+    final nextStatus = status ?? (prev?.status == 'draft' ? 'draft' : 'pending');
     final row = await api.updateListing(id, {
       'title': title.trim(),
       'description': description.trim(),
@@ -1524,7 +1658,7 @@ class AppState extends ChangeNotifier {
       'city': city,
       'images': images,
       if (video.isNotEmpty) 'video_url': video,
-      'status': 'pending',
+      'status': nextStatus == 'draft' ? 'draft' : 'pending',
       'condition': condition,
       // Пустая строка (как в вебе) очищает телефон; null сервер трактует
       // как «не менять поле».

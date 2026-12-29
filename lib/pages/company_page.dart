@@ -14,6 +14,7 @@ import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/company_card.dart';
 import '../widgets/listing_card.dart';
+import '../widgets/reviews_section.dart';
 
 /// Палитра hero-обложки магазина (одинаково читаема в любой теме).
 const _heroText = Colors.white;
@@ -37,9 +38,6 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
   String _tab = 'listings';
   String _sort = 'new';
   String _activeCategory = '';
-  bool _reviewsLoaded = false;
-  bool _reviewsLoading = false;
-  List<Map<String, dynamic>> _reviews = [];
   String _extrasFor = '';
   List<Map<String, dynamic>> _stories = const [];
   List<Map<String, dynamic>> _posts = const [];
@@ -48,27 +46,6 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
   void dispose() {
     _queryCtrl.dispose();
     super.dispose();
-  }
-
-  /// Отзывы о магазине (`GET /reviews/company/:id`).
-  Future<void> _loadReviews(Company company) async {
-    if (_reviewsLoading || _reviewsLoaded) return;
-    final state = context.read<AppState>();
-    setState(() {
-      _reviewsLoaded = true;
-      _reviewsLoading = true;
-    });
-    try {
-      final list = await state.api.fetchReviews('company', company.id);
-      if (!mounted) return;
-      setState(() {
-        _reviews = list;
-        _reviewsLoading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _reviewsLoading = false);
-    }
   }
 
   /// Шопсы и посты витрины (`GET /companies/:id/stories|posts`).
@@ -1140,109 +1117,14 @@ class _CompanyProfilePageState extends State<CompanyProfilePage> {
   }
 
   List<Widget> _reviewsPane(OkiColors c, Company company) {
-    final reviews = company.reviewsCount;
-    if (!_reviewsLoaded && !_reviewsLoading) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _loadReviews(company);
-      });
-    }
-    final real = _reviews;
+    final state = context.read<AppState>();
+    final canRespond = state.user != null && state.user!.id == company.userId;
     return [
-      OkiCard(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Text(company.rating > 0 ? company.rating.toStringAsFixed(1) : '—', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800, height: 1.1, color: c.text)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      for (var i = 0; i < 5; i++)
-                        Icon(i < company.rating.round() ? Icons.star_rounded : Icons.star_border_rounded, size: 17, color: const Color(0xFFE0A100)),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text('$reviews ${plural(reviews, 'отзыв', 'отзыва', 'отзывов')} покупателей', style: TextStyle(fontSize: 12.5, color: c.muted)),
-                ],
-              ),
-            ),
-          ],
-        ),
+      OkiReviewsSection(
+        targetType: 'company',
+        targetId: company.id,
+        canRespond: canRespond,
       ),
-      const SizedBox(height: 10),
-      if (_reviewsLoading)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 20),
-          child: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
-        )
-      else if (real.isEmpty)
-        OkiEmptyState(icon: Icons.rate_review_outlined, title: 'Отзывов пока нет', message: 'Станьте первым, кто оставит отзыв о магазине.')
-      else
-        for (final r in real) ...[
-          Builder(builder: (_) {
-            final rating = asDouble(r['rating']);
-            final author = nonEmpty(r['reviewer_name']) ?? 'Покупатель';
-            final title = nonEmpty(r['title']) ?? '';
-            final comment = nonEmpty(r['comment']) ?? '';
-            final response = nonEmpty(r['response']) ?? '';
-            return OkiCard(
-              padding: const EdgeInsets.all(14),
-              radius: 16,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 34,
-                        height: 34,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(color: c.primaryContainer, shape: BoxShape.circle),
-                        child: Text(initialsOf(author), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: c.onContainer)),
-                      ),
-                      const SizedBox(width: 9),
-                      Expanded(child: Text(author, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text))),
-                      Row(
-                        children: [
-                          for (var s = 0; s < 5; s++)
-                            Icon(s < rating.round() ? Icons.star_rounded : Icons.star_border_rounded, size: 14, color: const Color(0xFFE0A100)),
-                        ],
-                      ),
-                    ],
-                  ),
-                  if (title.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text)),
-                  ],
-                  if (comment.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(comment, style: TextStyle(fontSize: 13, height: 1.55, color: c.text)),
-                  ],
-                  if (response.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-                      decoration: BoxDecoration(color: c.low, borderRadius: BorderRadius.circular(11)),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Ответ магазина', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: c.primary)),
-                          const SizedBox(height: 3),
-                          Text(response, style: TextStyle(fontSize: 12.5, height: 1.5, color: c.text)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            );
-          }),
-          const SizedBox(height: 8),
-        ],
     ];
   }
 }

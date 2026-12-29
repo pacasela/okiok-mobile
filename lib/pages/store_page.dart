@@ -8,6 +8,7 @@ import '../theme/tokens.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/listing_card.dart';
+import '../widgets/reviews_section.dart';
 
 /// Витрина продавца (`StorePage.tsx`, `/store/:userId`): шапка с аватаром,
 /// городом и датой регистрации, отзывы и сетка активных объявлений.
@@ -236,14 +237,7 @@ class _StorePageState extends State<StorePage> {
             ),
           ],
           const SizedBox(height: 22),
-          OkiSectionHeading(title: 'Отзывы о продавце'),
-          const SizedBox(height: 12),
-          _ReviewsSummary(
-            rating: company?.rating ?? 0,
-            reviews: company?.reviewsCount ?? 0,
-            targetType: 'user',
-            targetId: userId,
-          ),
+          OkiReviewsSection(targetType: 'user', targetId: userId),
           const SizedBox(height: 22),
           OkiSectionHeading(title: 'Товары магазина${listings.isNotEmpty ? ' (${listings.length})' : ''}'),
           const SizedBox(height: 12),
@@ -267,148 +261,6 @@ class _StorePageState extends State<StorePage> {
         Icon(icon, size: 14, color: c.muted),
         const SizedBox(width: 5),
         Text(text, style: TextStyle(fontSize: 12.5, color: c.muted)),
-      ],
-    );
-  }
-}
-
-class _ReviewsSummary extends StatefulWidget {
-  const _ReviewsSummary({required this.rating, required this.reviews, required this.targetType, required this.targetId});
-
-  final double rating;
-  final int reviews;
-  final String targetType;
-  final String targetId;
-
-  @override
-  State<_ReviewsSummary> createState() => _ReviewsSummaryState();
-}
-
-class _ReviewsSummaryState extends State<_ReviewsSummary> {
-  bool _loading = false;
-  bool _loaded = false;
-  List<Map<String, dynamic>> _items = [];
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_loaded) return;
-    _loaded = true;
-    if (widget.reviews > 0 && widget.targetId.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-    }
-  }
-
-  Future<void> _load() async {
-    if (_loading) return;
-    setState(() => _loading = true);
-    try {
-      final rows = await context.read<AppState>().api.fetchReviews(widget.targetType, widget.targetId);
-      if (!mounted) return;
-      setState(() {
-        _items = rows;
-        _loading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.oki;
-    if (widget.reviews == 0) {
-      return OkiCard(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          children: [
-            Icon(Icons.rate_review_outlined, size: 34, color: c.muted),
-            const SizedBox(height: 8),
-            Text('Отзывов пока нет', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text)),
-            const SizedBox(height: 4),
-            Text('Отзывы покупателей появятся здесь.', style: TextStyle(fontSize: 13, color: c.muted)),
-          ],
-        ),
-      );
-    }
-    return Column(
-      children: [
-        OkiCard(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Text(widget.rating.toStringAsFixed(1), style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800, height: 1.1, color: c.text)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        for (var i = 0; i < 5; i++)
-                          Icon(i < widget.rating.round() ? Icons.star_rounded : Icons.star_border_rounded, size: 17, color: const Color(0xFFE0A100)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text('${widget.reviews} ${plural(widget.reviews, 'отзыв', 'отзыва', 'отзывов')} покупателей', style: TextStyle(fontSize: 12.5, color: c.muted)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (_loading)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
-          )
-        else
-          for (final r in _items) ...[
-            const SizedBox(height: 8),
-            Builder(builder: (_) {
-              final author = nonEmpty(r['reviewer_name']) ?? 'Покупатель';
-              final rating = asDouble(r['rating']);
-              final comment = nonEmpty(r['comment']) ?? '';
-              final title = nonEmpty(r['title']) ?? '';
-              return OkiCard(
-                padding: const EdgeInsets.all(14),
-                radius: 16,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(color: c.primaryContainer, shape: BoxShape.circle),
-                          child: Text(initialsOf(author), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: c.onContainer)),
-                        ),
-                        const SizedBox(width: 9),
-                        Expanded(child: Text(author, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text))),
-                        Row(
-                          children: [
-                            for (var i = 0; i < 5; i++)
-                              Icon(i < rating.round() ? Icons.star_rounded : Icons.star_border_rounded, size: 14, color: const Color(0xFFE0A100)),
-                          ],
-                        ),
-                      ],
-                    ),
-                    if (title.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text)),
-                    ],
-                    if (comment.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(comment, style: TextStyle(fontSize: 13, height: 1.55, color: c.text)),
-                    ],
-                  ],
-                ),
-              );
-            }),
-          ],
       ],
     );
   }

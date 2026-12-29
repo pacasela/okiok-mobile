@@ -372,6 +372,7 @@ class _ProfileSheet extends StatelessWidget {
                 item(icon: Icons.person_outline_rounded, title: 'Личный кабинет', onTap: () => go('/dashboard')),
                 item(icon: Icons.favorite_border_rounded, title: 'Избранное', subtitle: state.favorites.isEmpty ? null : '${state.favorites.length} шт.', onTap: () => go('/dashboard/favorites')),
                 item(icon: Icons.chat_bubble_outline_rounded, title: 'Сообщения', onTap: () => go('/messages')),
+                item(icon: Icons.quickreply_outlined, title: 'Автоответы', onTap: () => go('/auto-replies')),
                 item(icon: Icons.notifications_none_rounded, title: 'Уведомления', onTap: () => go('/notifications')),
                 item(icon: Icons.location_on_outlined, title: 'Город', subtitle: state.city.isEmpty ? 'Не выбран' : state.city, onTap: () {
                   Navigator.of(context).pop();

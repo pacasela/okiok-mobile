@@ -22,15 +22,74 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   String _sort = 'new';
 
+  static const _knownTypes = {'hero', 'categories', 'companies', 'stories', 'premium', 'featured', 'listings'};
+
+  List<Map<String, dynamic>> _modules(AppState state) {
+    final raw = state.homeConfig['modules'];
+    final list = <Map<String, dynamic>>[];
+    if (raw is List) {
+      for (final m in raw) {
+        if (m is! Map) continue;
+        final map = Map<String, dynamic>.from(m);
+        if (map['enabled'] == false) continue;
+        final type = '${map['type'] ?? ''}';
+        if (!_knownTypes.contains(type)) continue;
+        list.add(map);
+      }
+    }
+    if (list.isNotEmpty) {
+      list.sort((a, b) {
+        final oa = a['order'] is num ? a['order'] as num : 0;
+        final ob = b['order'] is num ? b['order'] as num : 0;
+        return oa.compareTo(ob);
+      });
+      return list;
+    }
+    return const [
+      {'id': 'hero', 'type': 'hero', 'enabled': true, 'order': 0, 'settings': <String, dynamic>{}},
+      {'id': 'categories', 'type': 'categories', 'enabled': true, 'order': 1, 'settings': <String, dynamic>{}},
+      {'id': 'companies', 'type': 'companies', 'enabled': true, 'order': 2, 'settings': <String, dynamic>{}},
+      {'id': 'premium', 'type': 'premium', 'enabled': true, 'order': 3, 'settings': <String, dynamic>{}},
+      {'id': 'featured', 'type': 'featured', 'enabled': true, 'order': 4, 'settings': <String, dynamic>{}},
+      {'id': 'listings', 'type': 'listings', 'enabled': true, 'order': 5, 'settings': <String, dynamic>{}},
+    ];
+  }
+
+  String _cfgStr(Map<String, dynamic> m, String key, String fallback) {
+    final st = m['settings'];
+    if (st is Map) {
+      final v = st[key];
+      if (v != null && '$v'.trim().isNotEmpty) return '$v';
+    }
+    return fallback;
+  }
+
+  bool _cfgBool(Map<String, dynamic> m, String key, bool fallback) {
+    final st = m['settings'];
+    if (st is Map && st.containsKey(key)) {
+      final v = st[key];
+      if (v is bool) return v;
+      return '$v' != 'false';
+    }
+    return fallback;
+  }
+
+  int _cfgInt(Map<String, dynamic> m, String key, int fallback) {
+    final st = m['settings'];
+    if (st is Map) {
+      final v = st[key];
+      final n = v is num ? v.toInt() : int.tryParse('$v');
+      if (n != null && n > 0) return n;
+    }
+    return fallback;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.oki;
     final state = context.watch<AppState>();
-    final rootCats = state.rootCategories;
-    final companies = state.companies;
-    final featured = state.featured;
-    final fresh = state.filterListings(sort: _sort);
-    final loading = state.loadingHome && state.listings.isEmpty;
+    final loading = state.loadingHome && state.listings.isEmpty && state.categories.isEmpty;
+    final modules = _modules(state);
 
     return AppShell(
       activePath: '/',
@@ -44,8 +103,6 @@ class _HomePageState extends State<HomePage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const SizedBox(height: 14),
-
-              // ── ОШИБКА ЗАГРУЗКИ (API недоступен) ──
               if (state.homeError != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 18),
@@ -93,80 +150,224 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-
-              // ── КАТАЛОГ ──
-              OkiSectionHeading(
-                title: 'Каталог',
-                actionLabel: 'Все категории',
-                onAction: () => Navigator.of(context).pushNamed('/catalog'),
-              ),
-              const SizedBox(height: 13),
-              if (rootCats.isEmpty && loading)
-                const CategoryGridSkeleton()
-              else
-                CategoryGrid(categories: rootCats, limit: 8),
-
-              // ── МАГАЗИНЫ (ШОПЫ) ──
-              if (companies.isNotEmpty) ...[
-                const SizedBox(height: 25),
-                OkiSectionHeading(
-                  title: 'Шопы',
-                  actionLabel: 'Все магазины',
-                  onAction: () => Navigator.of(context).pushNamed('/stores'),
+              for (final m in modules) ..._renderModule(c, state, m, loading),
+              if (state.homeHasMore || state.loadingMoreHome) ...[
+                const SizedBox(height: 14),
+                OutlinedButton(
+                  onPressed: state.loadingMoreHome ? null : () => context.read<AppState>().loadMoreHome(),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                  child: state.loadingMoreHome
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Text('Показать ещё'),
                 ),
-                const SizedBox(height: 13),
-                _ShopsCarousel(companies: companies),
               ],
-
-              // ── VIP ──
-              if (featured.isNotEmpty) ...[
-                const SizedBox(height: 24),
-                OkiSectionHeading(
-                  title: 'VIP-объявления',
-                  icon: Icons.star_rounded,
-                  actionLabel: 'Смотреть все',
-                  onAction: () => Navigator.of(context).pushNamed('/search', arguments: {'featured': true, 'title': 'VIP-объявления'}),
-                ),
-                const SizedBox(height: 13),
-                VipListingRow(listings: featured),
-              ],
-
-              // ── НОВЫЕ ОБЪЯВЛЕНИЯ ──
-              const SizedBox(height: 24),
-              SizedBox(
-                height: 32,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Новые объявления',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.5, height: 1.15, color: c.text),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    _SortButton(value: _sort, onChanged: (v) => setState(() => _sort = v)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 13),
-              if (loading)
-                const ListingGridSkeleton(count: 6)
-              else if (fresh.isEmpty)
-                OkiEmptyState(
-                  title: 'Пока ничего не нашлось',
-                  message: 'Попробуйте другой запрос или измените фильтры.',
-                  actionLabel: 'Показать все объявления',
-                  onAction: () => Navigator.of(context).pushNamed('/search'),
-                )
-              else
-                ListingGrid(listings: fresh),
             ],
           ),
         ),
       ),
     );
+  }
+
+  List<Widget> _renderModule(OkiColors c, AppState state, Map<String, dynamic> m, bool loading) {
+    final type = '${m['type'] ?? ''}';
+    switch (type) {
+      case 'hero':
+        return _hero(c, m);
+      case 'categories':
+        return _categories(c, state, m, loading);
+      case 'companies':
+      case 'stories':
+        return _shops(c, state, m);
+      case 'premium':
+        return _premium(c, state, m);
+      case 'featured':
+        return _featured(c, state, m);
+      case 'listings':
+        return _listings(c, state, m, loading);
+      default:
+        return const [];
+    }
+  }
+
+  List<Widget> _hero(OkiColors c, Map<String, dynamic> m) {
+    final state = context.read<AppState>();
+    final title = _cfgStr(m, 'heroTitle', state.settings.heroTitle);
+    final subtitle = _cfgStr(m, 'heroSubtitle', state.settings.heroSubtitle);
+    final showCta = _cfgBool(m, 'showCTA', true);
+    final showPaid = _cfgBool(m, 'showPaidButton', true);
+    final ctaText = _cfgStr(m, 'ctaText', 'Разместить объявление');
+    final paidText = _cfgStr(m, 'paidButtonText', 'Платные услуги');
+    return [
+      Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [c.primary, c.primary.withValues(alpha: 0.72)],
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7, height: 1.15, color: c.onPrimary)),
+            if (subtitle.trim().isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(subtitle, style: TextStyle(fontSize: 13.5, height: 1.45, color: c.onPrimary.withValues(alpha: 0.88))),
+            ],
+            if (showCta || showPaid) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (showCta)
+                    FilledButton(
+                      onPressed: () => Navigator.of(context).pushNamed('/create'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: c.onPrimary,
+                        foregroundColor: c.primary,
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      child: Text(ctaText, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    ),
+                  if (showPaid)
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(context).pushNamed('/pricing'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: c.onPrimary,
+                        side: BorderSide(color: c.onPrimary.withValues(alpha: 0.55)),
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      child: Text(paidText, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  List<Widget> _categories(OkiColors c, AppState state, Map<String, dynamic> m, bool loading) {
+    final title = _cfgStr(m, 'sectionTitle', 'Каталог');
+    final showAll = _cfgBool(m, 'showAllLink', true);
+    final allText = _cfgStr(m, 'allLinkText', 'Все категории');
+    final limit = _cfgInt(m, 'maxItems', 8);
+    return [
+      OkiSectionHeading(
+        title: title,
+        actionLabel: showAll ? allText : null,
+        onAction: showAll ? () => Navigator.of(context).pushNamed('/catalog') : null,
+      ),
+      const SizedBox(height: 13),
+      if (state.rootCategories.isEmpty && loading)
+        const CategoryGridSkeleton()
+      else
+        CategoryGrid(categories: state.rootCategories, limit: limit),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  List<Widget> _shops(OkiColors c, AppState state, Map<String, dynamic> m) {
+    final shops = state.homeShops.isNotEmpty ? state.homeShops : state.companies;
+    if (shops.isEmpty) return const [];
+    final title = _cfgStr(m, 'sectionTitle', 'Шопы');
+    return [
+      OkiSectionHeading(
+        title: title,
+        actionLabel: 'Все магазины',
+        onAction: () => Navigator.of(context).pushNamed('/stores'),
+      ),
+      const SizedBox(height: 13),
+      _ShopsCarousel(companies: shops),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  List<Widget> _premium(OkiColors c, AppState state, Map<String, dynamic> m) {
+    final premium = state.premiumCompanies;
+    if (premium.isEmpty) return const [];
+    final title = _cfgStr(m, 'sectionTitle', 'Премиум-магазины');
+    return [
+      OkiSectionHeading(title: title, icon: Icons.workspace_premium_rounded),
+      const SizedBox(height: 13),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        padding: const EdgeInsets.only(bottom: 4),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < premium.length; i++) ...[
+                if (i > 0) const SizedBox(width: 12),
+                SizedBox(width: 200, child: ShopStoreCard(company: premium[i], layout: 'carousel')),
+              ],
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  List<Widget> _featured(OkiColors c, AppState state, Map<String, dynamic> m) {
+    final featured = state.featured;
+    if (featured.isEmpty) return const [];
+    final title = _cfgStr(m, 'sectionTitle', 'VIP-объявления');
+    return [
+      OkiSectionHeading(
+        title: title,
+        icon: Icons.star_rounded,
+        actionLabel: 'Смотреть все',
+        onAction: () => Navigator.of(context).pushNamed('/search', arguments: {'featured': true, 'title': title}),
+      ),
+      const SizedBox(height: 13),
+      VipListingRow(listings: featured),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  List<Widget> _listings(OkiColors c, AppState state, Map<String, dynamic> m, bool loading) {
+    final title = _cfgStr(m, 'sectionTitle', 'Новые объявления');
+    final fresh = state.filterListings(sort: _sort);
+    return [
+      SizedBox(
+        height: 32,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.5, height: 1.15, color: c.text),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _SortButton(value: _sort, onChanged: (v) => setState(() => _sort = v)),
+          ],
+        ),
+      ),
+      const SizedBox(height: 13),
+      if (loading)
+        const ListingGridSkeleton(count: 6)
+      else if (fresh.isEmpty)
+        OkiEmptyState(
+          title: 'Пока ничего не нашлось',
+          message: 'Попробуйте другой запрос или измените фильтры.',
+          actionLabel: 'Показать все объявления',
+          onAction: () => Navigator.of(context).pushNamed('/search'),
+        )
+      else
+        ListingGrid(listings: fresh),
+    ];
   }
 }
 

@@ -25,6 +25,7 @@ class SearchFilters {
     this.companyId = '',
     this.seller = '',
     this.verifiedOnly = false,
+    this.cat = const {},
   });
 
   final String categorySlug;
@@ -39,6 +40,9 @@ class SearchFilters {
   final String seller;
   final bool verifiedOnly;
 
+  /// Значения характеристик категории: ключ → строка / список / {min, max} / bool.
+  final Map<String, dynamic> cat;
+
   bool get hasAny =>
       city.isNotEmpty ||
       minPrice.isNotEmpty ||
@@ -49,7 +53,8 @@ class SearchFilters {
       featuredOnly ||
       companyId.isNotEmpty ||
       seller.isNotEmpty ||
-      verifiedOnly;
+      verifiedOnly ||
+      cat.isNotEmpty;
 
   SearchFilters copyWith({
     String? categorySlug,
@@ -63,6 +68,7 @@ class SearchFilters {
     String? companyId,
     String? seller,
     bool? verifiedOnly,
+    Map<String, dynamic>? cat,
   }) =>
       SearchFilters(
         categorySlug: categorySlug ?? this.categorySlug,
@@ -76,6 +82,7 @@ class SearchFilters {
         companyId: companyId ?? this.companyId,
         seller: seller ?? this.seller,
         verifiedOnly: verifiedOnly ?? this.verifiedOnly,
+        cat: cat ?? this.cat,
       );
 }
 
@@ -95,6 +102,12 @@ class _SearchPageState extends State<SearchPage> {
   late String _sort;
   List<Listing> _results = const [];
   bool _loading = true;
+  bool _loadingMore = false;
+  int _total = 0;
+  int _page = 1;
+  static const int _perPage = 20;
+
+  bool get _hasMore => _results.length < _total;
 
   String get _query => (widget.args['query'] ?? '').toString();
 
@@ -136,12 +149,24 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  Future<void> _load({bool more = false}) async {
+    if (more) {
+      if (_loadingMore || _loading || !_hasMore) return;
+      setState(() => _loadingMore = true);
+    } else {
+      setState(() {
+        _loading = true;
+        _loadingMore = false;
+        _results = const [];
+        _total = 0;
+        _page = 1;
+      });
+    }
+    final page = more ? _page + 1 : 1;
     final state = context.read<AppState>();
     final minP = double.tryParse(_filters.minPrice.replaceAll(',', '.'));
     final maxP = double.tryParse(_filters.maxPrice.replaceAll(',', '.'));
-    final res = await state.searchListings(
+    final res = await state.searchListingsPage(
       query: _query.isEmpty ? null : _query,
       categorySlug: _filters.categorySlug.isEmpty ? null : _filters.categorySlug,
       city: _filters.city.isEmpty ? null : _filters.city,
@@ -155,11 +180,17 @@ class _SearchPageState extends State<SearchPage> {
       companyId: _filters.companyId,
       seller: _filters.seller,
       verifiedOnly: _filters.verifiedOnly,
+      categoryFilters: _filters.cat,
+      page: page,
+      limit: _perPage,
     );
     if (!mounted) return;
     setState(() {
-      _results = res;
+      _results = more ? [..._results, ...res.listings] : res.listings;
+      _total = res.total;
+      _page = page;
       _loading = false;
+      _loadingMore = false;
     });
   }
 
@@ -278,7 +309,7 @@ class _SearchPageState extends State<SearchPage> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        _loading ? 'Загрузка…' : formatCount(_results.length, 'объявление', 'объявления', 'объявлений'),
+                        _loading ? 'Загрузка…' : formatCount(_total, 'объявление', 'объявления', 'объявлений'),
                         style: TextStyle(fontSize: 13, color: c.muted),
                       ),
                     ],
@@ -333,11 +364,17 @@ class _SearchPageState extends State<SearchPage> {
                     _FilterChip(label: 'Только компании', onRemove: () => _update(_filters.copyWith(onlyCompany: false))),
                   if (_filters.featuredOnly)
                     _FilterChip(label: 'VIP', onRemove: () => _update(_filters.copyWith(featuredOnly: false))),
+                  if (_filters.cat.isNotEmpty)
+                    _FilterChip(
+                      label: 'Характеристики (${_filters.cat.length})',
+                      onRemove: () => _update(_filters.copyWith(cat: const {})),
+                    ),
                   if (_filters.hasAny)
                     InkWell(
                       onTap: () => _update(_filters.copyWith(
                         city: '', minPrice: '', maxPrice: '', condition: '',
                         onlyWithPhoto: false, onlyCompany: false, featuredOnly: false,
+                        cat: const {},
                       )),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
@@ -403,8 +440,19 @@ class _SearchPageState extends State<SearchPage> {
                 actionLabel: 'Показать все объявления',
                 onAction: _resetAll,
               )
-            else
+            else ...[
               _StaticListingWrap(listings: _results),
+              if (_hasMore) ...[
+                const SizedBox(height: 14),
+                OutlinedButton(
+                  onPressed: _loadingMore ? null : () => _load(more: true),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                  child: _loadingMore
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : Text('Показать ещё${_total > _results.length ? ' (${_total - _results.length})' : ''}'),
+                ),
+              ],
+            ],
           ],
         ),
       ),
@@ -545,13 +593,255 @@ class _FiltersSheetState extends State<_FiltersSheet> {
   late final TextEditingController _minCtrl = TextEditingController(text: widget.initial.minPrice);
   late final TextEditingController _maxCtrl = TextEditingController(text: widget.initial.maxPrice);
   late final TextEditingController _cityCtrl = TextEditingController(text: widget.initial.city);
+  List<Map<String, dynamic>> _catDefs = const [];
+  String _defsFor = '';
+  bool _defsLoading = false;
+  final Map<String, TextEditingController> _attrCtrls = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadDefs(_draft.categorySlug));
+  }
 
   @override
   void dispose() {
     _minCtrl.dispose();
     _maxCtrl.dispose();
     _cityCtrl.dispose();
+    for (final ctrl in _attrCtrls.values) {
+      ctrl.dispose();
+    }
     super.dispose();
+  }
+
+  TextEditingController _ctrlFor(String id, String initial) =>
+      _attrCtrls.putIfAbsent(id, () => TextEditingController(text: initial));
+
+  Future<void> _loadDefs(String slug) async {
+    if (slug == _defsFor) return;
+    _defsFor = slug;
+    if (mounted) {
+      setState(() {
+        _catDefs = const [];
+        _defsLoading = slug.isNotEmpty;
+      });
+    }
+    if (slug.isEmpty) return;
+    final state = context.read<AppState>();
+    final cat = state.categoryBySlug(slug);
+    if (cat == null) {
+      if (mounted) setState(() => _defsLoading = false);
+      return;
+    }
+    try {
+      final rows = await state.api.fetchCategoryAttributes(cat.id);
+      if (!mounted || _defsFor != slug) return;
+      final defs = rows.where((d) {
+        if (d['is_filterable'] != true) return false;
+        if ((d['sensitive_kind'] ?? '').toString().isNotEmpty) return false;
+        final t = '${d['type'] ?? ''}';
+        if (t == 'vin' || t == 'state_number' || t == 'address' || t == 'coordinates') return false;
+        return '${d['key'] ?? ''}'.isNotEmpty;
+      }).toList();
+      setState(() {
+        _catDefs = defs;
+        _defsLoading = false;
+      });
+    } catch (_) {
+      if (mounted && _defsFor == slug) {
+        setState(() {
+          _catDefs = const [];
+          _defsLoading = false;
+        });
+      }
+    }
+  }
+
+  void _setAttr(String key, dynamic value) {
+    final next = Map<String, dynamic>.of(_draft.cat);
+    final empty = value == null ||
+        (value is String && value.trim().isEmpty) ||
+        (value is List && value.isEmpty) ||
+        (value is Map && value.values.every((v) => v == null || v.toString().trim().isEmpty));
+    if (empty) {
+      next.remove(key);
+    } else {
+      next[key] = value;
+    }
+    setState(() => _draft = _draft.copyWith(cat: next));
+  }
+
+  List<(String, String)> _options(Map<String, dynamic> def) {
+    final out = <(String, String)>[];
+    final raw = def['options'];
+    if (raw is List) {
+      for (final o in raw) {
+        if (o is Map) {
+          final v = '${o['value'] ?? ''}';
+          final l = '${o['label'] ?? v}';
+          if (v.isNotEmpty) out.add((v, l));
+        } else if (o != null) {
+          out.add(('$o', '$o'));
+        }
+      }
+    }
+    return out;
+  }
+
+  Widget _attrField(OkiColors c, Map<String, dynamic> def) {
+    final key = '${def['key']}';
+    final label = '${def['label'] ?? key}${(def['unit'] ?? '').toString().trim().isNotEmpty ? ', ${def['unit']}' : ''}';
+    final type = '${def['type'] ?? 'text'}';
+    final value = _draft.cat[key];
+    final placeholder = '${def['placeholder'] ?? ''}'.trim();
+
+    if (type == 'select' || type == 'multiselect') {
+      final options = _options(def);
+      if (options.isEmpty) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: OkiLabeledField(
+            label: label,
+            child: TextField(
+              controller: _ctrlFor('$key.text', value is String ? value : ''),
+              onChanged: (v) => _setAttr(key, v.trim()),
+              decoration: InputDecoration(hintText: placeholder.isNotEmpty ? placeholder : label),
+            ),
+          ),
+        );
+      }
+      if (type == 'multiselect') {
+        final selected = value is List ? value.map((e) => '$e').toList() : <String>[];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: OkiLabeledField(
+            label: label,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final o in options)
+                  OkiChip(
+                    label: o.$2,
+                    selected: selected.contains(o.$1),
+                    onTap: () {
+                      final next = [...selected];
+                      if (!next.remove(o.$1)) next.add(o.$1);
+                      _setAttr(key, next);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+      if (options.length <= 8) {
+        final current = value is String ? value : '';
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: OkiLabeledField(
+            label: label,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final o in options)
+                  OkiChip(
+                    label: o.$2,
+                    selected: current == o.$1,
+                    onTap: () => _setAttr(key, current == o.$1 ? null : o.$1),
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: OkiLabeledField(
+          label: label,
+          child: DropdownButtonFormField<String>(
+            initialValue: options.any((o) => o.$1 == (value is String ? value : '')) ? value as String : '',
+            isExpanded: true,
+            decoration: const InputDecoration(),
+            dropdownColor: c.surface,
+            style: TextStyle(fontSize: 14, color: c.text),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('Любое')),
+              for (final o in options) DropdownMenuItem(value: o.$1, child: Text(o.$2, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => _setAttr(key, (v ?? '').isEmpty ? null : v),
+          ),
+        ),
+      );
+    }
+
+    if (type == 'checkbox' || type == 'switch') {
+      final active = value == true || value == 'true';
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(label, style: TextStyle(fontSize: 13.5, color: c.text)),
+          value: active,
+          onChanged: (v) => _setAttr(key, v ? true : null),
+        ),
+      );
+    }
+
+    if (type == 'range') {
+      final map = value is Map ? value : const {};
+      final min = '${map['min'] ?? ''}';
+      final max = '${map['max'] ?? ''}';
+      void update() {
+        final a = _ctrlFor('$key.min', min).text.trim();
+        final b = _ctrlFor('$key.max', max).text.trim();
+        _setAttr(key, {'min': a, 'max': b});
+      }
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: OkiLabeledField(
+          label: label,
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _ctrlFor('$key.min', min),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => update(),
+                  decoration: InputDecoration(hintText: def['min_value'] != null ? 'от ${def['min_value']}' : 'от'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _ctrlFor('$key.max', max),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => update(),
+                  decoration: InputDecoration(hintText: def['max_value'] != null ? 'до ${def['max_value']}' : 'до'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // dictionary (по названию/коду), number, date, color, text
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: OkiLabeledField(
+        label: label,
+        child: TextField(
+          controller: _ctrlFor('$key.text', value == null ? '' : '$value'),
+          keyboardType: type == 'number' ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
+          onChanged: (v) => _setAttr(key, v.trim()),
+          decoration: InputDecoration(hintText: placeholder.isNotEmpty ? placeholder : 'Любое'),
+        ),
+      ),
+    );
   }
 
   @override
@@ -610,7 +900,11 @@ class _FiltersSheetState extends State<_FiltersSheet> {
                                 DropdownMenuItem(value: kid.slug, child: Text('   ${kid.name}')),
                             ],
                           ],
-                          onChanged: (v) => setState(() => _draft = _draft.copyWith(categorySlug: v ?? '')),
+                          onChanged: (v) {
+                            final slug = v ?? '';
+                            setState(() => _draft = _draft.copyWith(categorySlug: slug, cat: const {}));
+                            _loadDefs(slug);
+                          },
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -724,6 +1018,18 @@ class _FiltersSheetState extends State<_FiltersSheet> {
                           ],
                         ),
                       ),
+                      if (_defsLoading) ...[
+                        const SizedBox(height: 12),
+                        const Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
+                      ] else if (_catDefs.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          'Характеристики категории',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text),
+                        ),
+                        const SizedBox(height: 10),
+                        for (final def in _catDefs) _attrField(c, def),
+                      ],
                       const SizedBox(height: 14),
                       _switchTile(
                         c,
@@ -764,7 +1070,10 @@ class _FiltersSheetState extends State<_FiltersSheet> {
                           _minCtrl.clear();
                           _maxCtrl.clear();
                           _cityCtrl.clear();
-                          setState(() => _draft = SearchFilters(categorySlug: _draft.categorySlug));
+                          for (final ctrl in _attrCtrls.values) {
+                            ctrl.clear();
+                          }
+                          setState(() => _draft = SearchFilters(categorySlug: _draft.categorySlug, cat: const {}));
                         },
                         child: const Text('Сбросить'),
                       ),

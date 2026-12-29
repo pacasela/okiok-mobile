@@ -360,6 +360,89 @@ void main() {
     expect(l.companyIsVerified, isTrue);
   });
 
+  test('Поиск: серверные фильтры и пагинация уходят в /listings', () async {
+    Uri? captured;
+    final api = ApiClient(
+      baseUrl: 'https://cms.example.test/api',
+      client: MockClient((request) async {
+        captured = request.url;
+        return _json({
+          'listings': [_listingRow('a1', 'Товар')],
+          'total': 37,
+          'page': 2,
+          'totalPages': 2,
+        });
+      }),
+    );
+    final res = await api.fetchListingsPage(
+      query: 'iphone',
+      categorySlug: 'phones',
+      city: 'Москва',
+      priceMin: 1000,
+      priceMax: 5000,
+      condition: 'used',
+      sellerType: 'private',
+      verifiedOnly: true,
+      categoryFilters: {
+        'brand': ['apple', 'samsung'],
+        'storage': {'min': '64', 'max': '512'},
+        'warranty': true,
+      },
+      page: 2,
+      limit: 20,
+    );
+    expect(res['total'], 37);
+    expect((res['listings'] as List), hasLength(1));
+    final qp = captured!.queryParameters;
+    expect(qp['priceMin'], '1000');
+    expect(qp['priceMax'], '5000');
+    expect(qp['condition'], 'used');
+    expect(qp['sellerType'], 'private');
+    expect(qp['verified'], '1');
+    expect(qp['page'], '2');
+    expect(qp['limit'], '20');
+    expect(captured!.queryParametersAll['filters[brand]'], ['apple', 'samsung']);
+    expect(qp['filters[storage_min]'], '64');
+    expect(qp['filters[storage_max]'], '512');
+    expect(qp['filters[warranty]'], 'true');
+  });
+
+  test('Черновики: /listings/current сохраняет, читает и удаляет черновик', () async {
+    final calls = <String>[];
+    final api = ApiClient(
+      baseUrl: 'https://cms.example.test/api',
+      client: MockClient((request) async {
+        final path = request.url.path;
+        calls.add('${request.method} $path');
+        if (request.method == 'GET' && path.endsWith('/listings/current')) {
+          return _json({
+            'draft': {
+              'id': 'd1',
+              'payload': {'title': 'Черновик', 'price': '100'},
+              'step': 'details',
+            },
+          });
+        }
+        if (request.method == 'PUT' && path.endsWith('/listings/current')) {
+          return _json({'draft': {'id': 'd1'}});
+        }
+        if (request.method == 'DELETE' && path.endsWith('/listings/current')) {
+          return _json({'ok': true});
+        }
+        return _json({'error': 'not found'}, status: 404);
+      }),
+    );
+    final draft = await api.fetchListingDraft();
+    expect(draft?['id'], 'd1');
+    await api.saveListingDraft(payload: {'title': 'Черновик'}, step: 'details');
+    await api.deleteListingDraft();
+    expect(calls, [
+      'GET /api/listings/current',
+      'PUT /api/listings/current',
+      'DELETE /api/listings/current',
+    ]);
+  });
+
   test('AppState: condition по умолчанию пустой, пустой телефон очищается при правке', () async {
     final bodies = <String, Map<String, dynamic>>{};
     final api = ApiClient(
