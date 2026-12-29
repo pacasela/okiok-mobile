@@ -50,6 +50,13 @@ android {
                 keyPassword = keystoreProperties["keyPassword"] as String
                 storeFile = file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["storePassword"] as String
+                // Максимальная совместимость с OEM-установщиками Android:
+                // v1 (JAR) + v2 + v3. Только v2 часть устройств/ROM отклоняет
+                // как «пакет недействителен или повреждён».
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
             }
         }
     }
