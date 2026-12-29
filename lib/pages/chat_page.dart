@@ -424,17 +424,59 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  void _goBack(Conversation? conv) {
+  /// Назад — на реальную предыдущую страницу (pop), а не в объявление.
+  /// Если истории нет (переход по прямой ссылке/push), ведём к списку.
+  void _goBack() {
     final nav = Navigator.of(context);
-    if (!widget.isSupport && conv?.listingSlug != null && conv!.listingSlug!.isNotEmpty) {
-      nav.pushReplacementNamed('/product/${conv.listingSlug}');
-      return;
-    }
     if (nav.canPop()) {
       nav.pop();
-    } else {
-      nav.pushReplacementNamed(widget.isSupport ? '/support' : '/messages');
+      return;
     }
+    nav.pushReplacementNamed(widget.isSupport ? '/support' : '/messages');
+  }
+
+  VoidCallback? _openListingAction(Conversation? conv, AppState state) {
+    if (widget.isSupport || conv == null) return null;
+    final slug = (conv.listingSlug ?? '').trim();
+    if (slug.isNotEmpty) {
+      return () => Navigator.of(context).pushNamed('/product/$slug');
+    }
+    final listingId = (conv.listingId ?? '').trim();
+    if (listingId.isNotEmpty) {
+      for (final l in [...state.listings, ...state.myListings]) {
+        if (l.id == listingId && l.slug.isNotEmpty) {
+          return () => Navigator.of(context).pushNamed('/product/${l.slug}');
+        }
+      }
+    }
+    return null;
+  }
+
+  Widget _headerAvatar(OkiColors c, String name, String? imageUrl, VoidCallback? onTap) {
+    final hasImage = imageUrl != null && imageUrl.trim().isNotEmpty;
+    final letter = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
+    final avatar = Container(
+      key: const ValueKey('chat-header-avatar'),
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(color: c.primaryContainer, shape: BoxShape.circle),
+      clipBehavior: Clip.antiAlias,
+      child: hasImage
+          ? OkiImage(url: imageUrl.trim(), icon: Icons.image_outlined, iconSize: 18, fallbackColor: c.primaryContainer)
+          : Center(
+              child: Text(
+                letter,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: c.onContainer),
+              ),
+            ),
+    );
+    if (onTap == null) return avatar;
+    return GestureDetector(
+      key: const ValueKey('chat-header-avatar-link'),
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: avatar,
+    );
   }
 
   @override
@@ -443,18 +485,37 @@ class _ChatPageState extends State<ChatPage> {
     final state = context.watch<AppState>();
     final conv = widget.conversation ?? state.conversationById(widget.conversationId);
     final messages = state.messagesOf(widget.conversationId);
-    final title = (widget.titleOverride ?? '').trim().isNotEmpty
-        ? widget.titleOverride!.trim()
+    final overrideTitle = (widget.titleOverride ?? '').trim();
+    final overrideSubtitle = (widget.subtitleOverride ?? '').trim();
+    final isSupport = widget.isSupport || (conv?.isSupport ?? false);
+    final title = overrideTitle.isNotEmpty
+        ? overrideTitle
         : (widget.isSupport ? 'Техподдержка' : (conv?.title ?? 'Собеседник'));
-    final subtitle = (widget.subtitleOverride ?? '').trim().isNotEmpty
-        ? widget.subtitleOverride!.trim()
-        : (conv?.listingTitle ?? (conv?.isSupport ?? widget.isSupport ? 'Поддержка OkiOk' : 'Личные сообщения'));
+    final listingTitle = !isSupport ? (conv?.listingTitle ?? '').trim() : '';
+    final listingPrice = conv?.listingPrice;
+    final priceText = listingPrice != null && listingPrice > 0
+        ? formatPrice(listingPrice, conv?.listingCurrency ?? 'RUB')
+        : '';
+    final hasListing = listingTitle.isNotEmpty;
+    final listingAction = hasListing ? _openListingAction(conv, state) : null;
+    final subject = (conv?.subject ?? '').trim();
+    final subtitle = overrideSubtitle.isNotEmpty
+        ? overrideSubtitle
+        : hasListing
+            ? '$listingTitle${priceText.isNotEmpty ? ' · $priceText' : ''}'
+            : (subject.isNotEmpty ? subject : (isSupport ? 'Поддержка OkiOk' : 'Личные сообщения'));
+    final subtitleLink = hasListing && overrideSubtitle.isEmpty ? listingAction : null;
+    final avatarImage = !isSupport && hasListing ? conv?.listingImage : null;
+    final avatarAction = hasListing && overrideSubtitle.isEmpty ? listingAction : null;
 
     return OkiSubPage(
       title: title,
       subtitle: subtitle,
+      onSubtitleTap: subtitleLink,
+      subtitleAccent: subtitleLink != null,
+      leading: _headerAvatar(c, title, avatarImage, avatarAction),
       showBottomNav: false,
-      onBack: () => _goBack(conv),
+      onBack: _goBack,
       actions: [
         if (!widget.isSupport && conv != null)
           IconButton(
@@ -466,8 +527,6 @@ class _ChatPageState extends State<ChatPage> {
       bottomBar: _compose(c, state),
       child: Column(
         children: [
-          if ((conv?.listingTitle ?? '').isNotEmpty && !(conv?.isSupport ?? false))
-            _listingBar(c, conv!, state),
           Expanded(
             child: !_loaded
                 ? ListView(
@@ -529,55 +588,6 @@ class _ChatPageState extends State<ChatPage> {
           ),
           if (widget.showQuickReplies) _quickBar(c, state, conv),
         ],
-      ),
-    );
-  }
-
-  Widget _listingBar(OkiColors c, Conversation conv, AppState state) {
-    final price = conv.listingPrice != null && conv.listingPrice! > 0
-        ? formatPrice(conv.listingPrice, conv.listingCurrency)
-        : '';
-    void open() {
-      final slug = conv.listingSlug;
-      if (slug != null && slug.isNotEmpty) {
-        Navigator.of(context).pushNamed('/product/$slug');
-        return;
-      }
-      final l = state.listings.where((x) => x.id == conv.listingId).toList();
-      if (l.isNotEmpty) Navigator.of(context).pushNamed('/product/${l.first.slug}');
-    }
-
-    return InkWell(
-      onTap: open,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.fromLTRB(17, 9, 17, 9),
-        decoration: BoxDecoration(
-          color: c.low,
-          border: Border(bottom: BorderSide(color: c.outline.withValues(alpha: 0.5))),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.sell_outlined, size: 14, color: c.primary),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    conv.listingTitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text),
-                  ),
-                  if (price.isNotEmpty)
-                    Text(price, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: c.primary)),
-                ],
-              ),
-            ),
-            Text('Открыть', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c.primary)),
-          ],
-        ),
       ),
     );
   }

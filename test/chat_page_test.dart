@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:okiok_mobile/core/formatters.dart';
 import 'package:okiok_mobile/data/api_client.dart';
 import 'package:okiok_mobile/data/models.dart';
 import 'package:okiok_mobile/pages/chat_page.dart';
@@ -27,9 +28,10 @@ http.Response _json(Object body) => http.Response(
 /// Поддельный сервер чата: отвечает только на реальные эндпоинты
 /// `/api/conversations/*` и `/api/complaints`, остальное — 404.
 class _ChatApi {
-  _ChatApi({this.messages = const []});
+  _ChatApi({this.messages = const [], this.listing});
 
   final List<Map<String, dynamic>> messages;
+  final Map<String, dynamic>? listing;
   final List<Map<String, dynamic>> complaints = [];
   final List<String> requests = [];
 
@@ -44,6 +46,7 @@ class _ChatApi {
               'other_participant': {'id': 'other', 'name': 'Иван'},
               'seller_id': 'other',
               'buyer_id': 'me',
+              if (listing != null) 'listing': listing,
             },
           });
         }
@@ -310,6 +313,86 @@ void main() {
     await tester.tap(find.byTooltip('Закрыть'));
     await _settle(tester, 25);
     expect(find.text('2 / 2'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('шапка чата как в вебе: фото товара, название · цена, клик ведёт на объявление', (tester) async {
+    _setSize(tester);
+    SharedPreferences.setMockInitialValues({_safetyKey: '1'});
+    const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    final api = _ChatApi(
+      listing: {
+        'id': 'l1',
+        'title': 'Кресло-качалка из массива дуба',
+        'slug': 'kreslo-kachalka',
+        'price': 18500,
+        'currency': 'RUB',
+        'images': [pixel],
+      },
+    );
+    final state = _makeState(api);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: state,
+        child: MaterialApp(
+          theme: buildOkiTheme(ThemeVariant.light),
+          routes: {
+            '/': (_) => const Scaffold(body: Center(child: Text('MESSAGES_LIST'))),
+            '/messages/$_convId': (_) => const ChatPage(conversationId: _convId),
+            '/product/kreslo-kachalka': (_) => const Scaffold(body: Center(child: Text('PRODUCT_PAGE'))),
+          },
+        ),
+      ),
+    );
+    tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/messages/$_convId');
+    await _settle(tester, 16);
+
+    expect(find.text('Иван'), findsOneWidget);
+    final subtitle = 'Кресло-качалка из массива дуба · ${formatPrice(18500, 'RUB')}';
+    expect(find.text(subtitle), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-header-avatar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat-header-avatar-link')), findsOneWidget);
+    expect(find.text('Открыть'), findsNothing);
+
+    await tester.tap(find.text(subtitle));
+    await _settle(tester, 10);
+    expect(find.text('PRODUCT_PAGE'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('кнопка Назад возвращает на предыдущую страницу, а не в объявление', (tester) async {
+    _setSize(tester);
+    SharedPreferences.setMockInitialValues({_safetyKey: '1'});
+    final api = _ChatApi(
+      listing: {
+        'id': 'l1',
+        'title': 'Кресло-качалка из массива дуба',
+        'slug': 'kreslo-kachalka',
+        'price': 18500,
+        'currency': 'RUB',
+      },
+    );
+    final state = _makeState(api);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: state,
+        child: MaterialApp(
+          theme: buildOkiTheme(ThemeVariant.light),
+          routes: {
+            '/': (_) => const Scaffold(body: Center(child: Text('MESSAGES_LIST'))),
+            '/messages/$_convId': (_) => const ChatPage(conversationId: _convId),
+            '/product/kreslo-kachalka': (_) => const Scaffold(body: Center(child: Text('PRODUCT_PAGE'))),
+          },
+        ),
+      ),
+    );
+    tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/messages/$_convId');
+    await _settle(tester, 16);
+
+    await tester.tap(find.byTooltip('Назад'));
+    await _settle(tester, 10);
+    expect(find.text('MESSAGES_LIST'), findsOneWidget);
+    expect(find.text('PRODUCT_PAGE'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

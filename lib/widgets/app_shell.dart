@@ -68,6 +68,9 @@ class OkiSubPage extends StatelessWidget {
     this.bottomBar,
     this.subtitle,
     this.onBack,
+    this.leading,
+    this.onSubtitleTap,
+    this.subtitleAccent = false,
   });
 
   final String title;
@@ -79,6 +82,15 @@ class OkiSubPage extends StatelessWidget {
   final Widget? bottomBar;
   final VoidCallback? onBack;
 
+  /// Аватар/иконка слева от заголовка (например, фото объявления в чате).
+  final Widget? leading;
+
+  /// Клик по подзаголовку (например, переход к объявлению из чата).
+  final VoidCallback? onSubtitleTap;
+
+  /// Выделить подзаголовок цветом primary (кликабельная ссылка).
+  final bool subtitleAccent;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -86,7 +98,15 @@ class OkiSubPage extends StatelessWidget {
         bottom: false,
         child: Column(
           children: [
-            _SubHeader(title: title, subtitle: subtitle, actions: actions, onBack: onBack),
+            _SubHeader(
+              title: title,
+              subtitle: subtitle,
+              actions: actions,
+              onBack: onBack,
+              leading: leading,
+              onSubtitleTap: onSubtitleTap,
+              subtitleAccent: subtitleAccent,
+            ),
             Expanded(child: child),
             // bottomBar (например, поле ввода в чате) держим внутри body, а не
             // в bottomNavigationBar: Scaffold поднимает body над клавиатурой,
@@ -101,16 +121,28 @@ class OkiSubPage extends StatelessWidget {
 }
 
 class _SubHeader extends StatelessWidget {
-  const _SubHeader({required this.title, this.subtitle, this.actions, this.onBack});
+  const _SubHeader({
+    required this.title,
+    this.subtitle,
+    this.actions,
+    this.onBack,
+    this.leading,
+    this.onSubtitleTap,
+    this.subtitleAccent = false,
+  });
 
   final String title;
   final String? subtitle;
   final List<Widget>? actions;
   final VoidCallback? onBack;
+  final Widget? leading;
+  final VoidCallback? onSubtitleTap;
+  final bool subtitleAccent;
 
   @override
   Widget build(BuildContext context) {
     final c = context.oki;
+    final subtitleColor = subtitleAccent ? c.primary : c.muted;
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
@@ -131,6 +163,10 @@ class _SubHeader extends StatelessWidget {
             icon: Icon(Icons.arrow_back_rounded, color: c.text, size: 22),
             tooltip: 'Назад',
           ),
+          if (leading != null) ...[
+            leading!,
+            const SizedBox(width: 10),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -138,7 +174,20 @@ class _SubHeader extends StatelessWidget {
               children: [
                 Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3, color: c.text)),
                 if (subtitle != null)
-                  Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c.muted)),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onSubtitleTap,
+                    child: Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: subtitleAccent ? FontWeight.w600 : FontWeight.w400,
+                        color: subtitleColor,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
