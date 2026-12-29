@@ -135,7 +135,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('promoteId для личного объявления: всегда модалка выбора, исходное первым', (tester) async {
+  testWidgets('promoteId для личного объявления: услуги сразу применяются к нему, без модалки', (tester) async {
     _setSize(tester);
     final purchases = <Map<String, dynamic>>[];
     final origin = _listing(id: 'l1', title: 'Телефон из объявления');
@@ -150,29 +150,59 @@ void main() {
 
     expect(find.text('Выбранное объявление'), findsOneWidget);
     expect(find.text('Телефон из объявления'), findsOneWidget);
+    expect(find.text('Поднятие'), findsOneWidget);
+    expect(find.text('VIP'), findsOneWidget);
+    expect(find.text('Другое объявление'), findsNothing);
 
-    // Покупка услуги открывает модалку, а не списывает деньги сразу.
+    // Покупка сразу отправляет услугу для исходного объявления:
+    // шторка выбора других объявлений не открывается.
+    final buyButton = find.widgetWithText(FilledButton, 'Купить').first;
+    await tester.ensureVisible(buyButton);
+    await tester.tap(buyButton);
+    await tester.pump();
+    expect(find.text('Выберите объявление'), findsNothing);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Выберите объявление'), findsNothing);
+    expect(purchases, hasLength(1));
+    expect(purchases.single['service_id'], 's1');
+    expect(purchases.single['listing_id'], 'l1');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('/pricing без promoteId: покупка открывает шторку выбора объявления', (tester) async {
+    _setSize(tester);
+    final purchases = <Map<String, dynamic>>[];
+    final api = _api(
+      userListings: [
+        _listing(id: 'l1', title: 'Телефон из объявления'),
+        _listing(id: 'l2', title: 'Другое объявление'),
+      ],
+      purchases: purchases,
+    );
+    final state = _state(api);
+    await tester.pumpWidget(_wrap(const PricingPage(), state));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Платные услуги'), findsOneWidget);
+    expect(find.text('Выберите объявление'), findsNothing);
+
     final buyButton = find.widgetWithText(FilledButton, 'Купить').first;
     await tester.ensureVisible(buyButton);
     await tester.tap(buyButton);
     await tester.pumpAndSettle();
 
     expect(find.text('Выберите объявление'), findsOneWidget);
-    expect(find.text('Исходное объявление'), findsOneWidget);
+    expect(find.text('Другое объявление'), findsOneWidget);
+    expect(find.text('Исходное объявление'), findsNothing);
     expect(purchases, isEmpty);
 
-    // Исходное объявление стоит первым в модалке.
-    final originY = tester.getTopLeft(find.text('Телефон из объявления').last).dy;
-    final otherY = tester.getTopLeft(find.text('Другое объявление')).dy;
-    expect(originY, lessThan(otherY));
-
-    // Выбор исходного объявления отправляет покупку с его listing_id.
-    await tester.tap(find.text('Исходное объявление'));
+    await tester.tap(find.text('Другое объявление'));
     await tester.pumpAndSettle();
 
     expect(purchases, hasLength(1));
     expect(purchases.single['service_id'], 's1');
-    expect(purchases.single['listing_id'], 'l1');
+    expect(purchases.single['listing_id'], 'l2');
     expect(tester.takeException(), isNull);
   });
 

@@ -158,7 +158,7 @@ class _PricingPageState extends State<PricingPage> {
   }
 
   /// При переходе с «Продвинуть» подгружаем исходное объявление: по нему
-  /// выбираем раздел (компания → пакеты) и подсвечиваем его в модалке выбора.
+  /// выбираем раздел (компания → пакеты) и применяем услуги сразу к нему.
   Future<void> _resolvePromoteListing() async {
     final promoteId = widget.promoteId;
     if (promoteId == null) {
@@ -326,12 +326,25 @@ class _PricingPageState extends State<PricingPage> {
     await _submitPurchase(state, service, key: 'co:${service.code}', companyId: company.id, seoSlug: seoSlug);
   }
 
-  /// Модалка выбора объявления показывается всегда — в том числе при переходе
-  /// с кнопки «Продвинуть» из конкретного объявления: исходное стоит первым
-  /// и подсвечено (паритет с веб-версией).
+  /// Покупка услуги для объявления. Если пришли из страницы объявления
+  /// (`/promote/:id`), услуга сразу применяется к нему, без выбора других
+  /// объявлений. На обычной странице тарифов показываем шторку выбора.
   Future<void> _pickListingAndBuy(AppState state, _Service service) async {
     if (!state.isLoggedIn) {
       _requireAuth();
+      return;
+    }
+    if (widget.promoteId != null) {
+      final target = _promoteListing;
+      if (target == null) {
+        showOkiToast(context, 'Не удалось загрузить объявление для продвижения', error: true);
+        return;
+      }
+      if (_isCompanyListing(target)) {
+        setState(() => _tab = 'company');
+        return;
+      }
+      await _buyIndividual(state, service, listingId: target.id);
       return;
     }
     final uid = state.user?.id;
@@ -350,17 +363,7 @@ class _PricingPageState extends State<PricingPage> {
     } else {
       active = const [];
     }
-    Listing? origin;
-    if (_promoteListing != null && !_isCompanyListing(_promoteListing!)) {
-      for (final l in active) {
-        if (l.id == _promoteListing!.id) {
-          origin = l;
-          break;
-        }
-      }
-    }
-    final rest = active.where((l) => l.id != origin?.id).toList();
-    final ordered = [if (origin != null) origin, ...rest].take(20).toList();
+    final ordered = active.take(20).toList();
     if (!mounted) return;
     if (ordered.isEmpty) {
       showOkiToast(context, 'У вас нет активных объявлений', error: true);
@@ -373,7 +376,6 @@ class _PricingPageState extends State<PricingPage> {
       builder: (_) => _PickListingSheet(
         service: service,
         listings: ordered,
-        originId: origin?.id,
       ),
     );
     if (picked != null && mounted) {
@@ -759,11 +761,10 @@ class _PricingPageState extends State<PricingPage> {
 }
 
 class _PickListingSheet extends StatelessWidget {
-  const _PickListingSheet({required this.service, required this.listings, this.originId});
+  const _PickListingSheet({required this.service, required this.listings});
 
   final _Service service;
   final List<Listing> listings;
-  final String? originId;
 
   @override
   Widget build(BuildContext context) {
@@ -804,12 +805,11 @@ class _PickListingSheet extends StatelessWidget {
               separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (context, i) {
                 final l = listings[i];
-                final isOrigin = originId != null && originId == l.id;
                 return Material(
                   color: c.low,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: isOrigin ? c.primary : c.outline, width: isOrigin ? 1.5 : 1),
+                    side: BorderSide(color: c.outline),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
@@ -836,10 +836,6 @@ class _PickListingSheet extends StatelessWidget {
                                 Text(l.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text)),
                                 const SizedBox(height: 3),
                                 Text(formatPrice(l.price, l.currency), style: TextStyle(fontSize: 12.5, color: c.primary, fontWeight: FontWeight.w700)),
-                                if (isOrigin) ...[
-                                  const SizedBox(height: 4),
-                                  Text('Исходное объявление', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: c.primary)),
-                                ],
                               ],
                             ),
                           ),
