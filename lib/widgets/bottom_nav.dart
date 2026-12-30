@@ -203,21 +203,19 @@ class _CreateTypeSheet extends StatefulWidget {
 class _CreateTypeSheetState extends State<_CreateTypeSheet> {
   String? _selected;
 
-  static const _bg = Color(0xFF14161A);
-  static const _card = Color(0xFF1C1E23);
-  static const _cream50 = Color(0xFFECEEF4);
-  static const _cream100 = Color(0xFFBBC1CC);
-  static const _gold300 = Color(0xFFD8E6FF);
-  static const _gold400 = Color(0xFFB3CCF5);
-  static const _ink950 = Color(0xFF14161A);
-
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: _bg,
+    // Цвета — из текущей темы приложения (светлая/тёмная), как в веб-версии.
+    // Раньше здесь были жёстко зашиты тёмные цвета, поэтому в светлой теме
+    // открывалось чёрное окно.
+    final c = context.oki;
+    return Material(
+      key: const ValueKey('create-type-sheet'),
+      color: c.surface,
+      shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
+      clipBehavior: Clip.antiAlias,
       child: SafeArea(
         top: false,
         child: Padding(
@@ -226,52 +224,75 @@ class _CreateTypeSheetState extends State<_CreateTypeSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: const Color(0xFF454A55), borderRadius: BorderRadius.circular(4)))),
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: c.outline,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
               const SizedBox(height: 16),
               Row(
                 children: [
                   Expanded(
-                    child: Text('Что публикуем?', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _cream50)),
+                    child: Text(
+                      'Что публикуем?',
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: c.text),
+                    ),
                   ),
                   Material(
-                    color: _card,
-                    shape: const CircleBorder(),
+                    color: c.low,
+                    shape: CircleBorder(side: BorderSide(color: c.outline)),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onTap: () => Navigator.of(context).pop(),
-                      child: SizedBox(width: 34, height: 34, child: Icon(Icons.close_rounded, size: 18, color: _cream100)),
+                      child: SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: Icon(Icons.close_rounded, size: 18, color: c.muted),
+                      ),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: _typeCard(
-                      id: 'regular',
-                      icon: Icons.work_outline_rounded,
-                      title: 'Обычное объявление',
-                      subtitle: 'Подробное объявление с фотографиями',
+              // Равные по ширине и высоте карточки: IntrinsicHeight +
+              // stretch выравнивают их по самой высокой, Expanded — по ширине.
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _typeCard(
+                        c,
+                        id: 'regular',
+                        icon: Icons.work_outline_rounded,
+                        title: 'Обычное объявление',
+                        subtitle: 'Подробное объявление с фотографиями',
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _typeCard(
-                      id: 'shop',
-                      icon: Icons.play_arrow_rounded,
-                      title: 'Видео шопс',
-                      subtitle: 'Короткое видео с карточкой товара',
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _typeCard(
+                        c,
+                        id: 'shop',
+                        icon: Icons.play_arrow_rounded,
+                        title: 'Видео шопс',
+                        subtitle: 'Короткое видео с карточкой товара',
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Center(
                 child: Text(
                   'Загрузка видео шопсов увеличивает видимость на 50%',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: _gold400, height: 1.35),
+                  style: TextStyle(fontSize: 12, color: c.primary, height: 1.4),
                 ),
               ),
               const SizedBox(height: 16),
@@ -280,7 +301,7 @@ class _CreateTypeSheetState extends State<_CreateTypeSheet> {
                 child: Opacity(
                   opacity: _selected == null ? 0.4 : 1,
                   child: Material(
-                    color: _gold400,
+                    color: c.primary,
                     borderRadius: BorderRadius.circular(12),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
@@ -290,9 +311,12 @@ class _CreateTypeSheetState extends State<_CreateTypeSheet> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text('Далее', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _ink950)),
+                            Text(
+                              'Далее',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.onPrimary),
+                            ),
                             const SizedBox(width: 6),
-                            Icon(Icons.arrow_forward_rounded, size: 16, color: _ink950),
+                            Icon(Icons.arrow_forward_rounded, size: 16, color: c.onPrimary),
                           ],
                         ),
                       ),
@@ -307,34 +331,56 @@ class _CreateTypeSheetState extends State<_CreateTypeSheet> {
     );
   }
 
-  Widget _typeCard({required String id, required IconData icon, required String title, required String subtitle}) {
+  Widget _typeCard(
+    OkiColors c, {
+    required String id,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
     final selected = _selected == id;
     return Material(
-      color: selected ? _gold400.withValues(alpha: 0.10) : Colors.transparent,
+      key: ValueKey('create-type-card-$id'),
+      color: selected ? c.primaryContainer : c.low,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: selected ? _gold400.withValues(alpha: 0.6) : Colors.white.withValues(alpha: 0.10)),
+        side: BorderSide(
+          color: selected ? c.primary : c.outline,
+          width: selected ? 1.5 : 1,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => setState(() => _selected = id),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(color: _gold400.withValues(alpha: 0.15), shape: BoxShape.circle),
-                alignment: Alignment.center,
-                child: Icon(icon, size: 22, color: _gold300),
-              ),
-              const SizedBox(height: 9),
-              Text(title, textAlign: TextAlign.center, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _cream50)),
-              const SizedBox(height: 4),
-              Text(subtitle, textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, height: 1.3, color: _cream100.withValues(alpha: 0.55))),
-            ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 172),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.start,
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(color: c.primaryContainer, shape: BoxShape.circle),
+                  alignment: Alignment.center,
+                  child: Icon(icon, size: 22, color: c.primary),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.25, color: c.text),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  subtitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, height: 1.35, color: c.muted),
+                ),
+              ],
+            ),
           ),
         ),
       ),
