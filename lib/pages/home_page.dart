@@ -437,34 +437,7 @@ class _HomePageState extends State<HomePage> {
 
     // Ленивый список по два объявления в ряд: строятся только видимые строки,
     // но карточки в строке по-прежнему выравниваются по высоте.
-    slivers.add(
-      SliverPadding(
-        padding: _pageHPad,
-        sliver: SliverList.builder(
-          itemCount: (fresh.length + 1) ~/ 2,
-          itemBuilder: (context, row) {
-            final i = row * 2;
-            final hasSecond = i + 1 < fresh.length;
-            final hasNextRow = i + 2 < fresh.length;
-            return Padding(
-              padding: EdgeInsets.only(bottom: hasNextRow ? OkiMetrics.gridGap : 0),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: ListingCard(listing: fresh[i])),
-                    if (hasSecond) ...[
-                      const SizedBox(width: OkiMetrics.gridGap),
-                      Expanded(child: ListingCard(listing: fresh[i + 1])),
-                    ],
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
+    slivers.add(SliverListingGrid(listings: fresh, padding: _pageHPad));
     return slivers;
   }
 }

@@ -18,6 +18,22 @@ void main() {
     expect(okiDecodeWidthPx(double.nan, 3), 512);
   });
 
+  test('OkiDiskImage: стабильный ключ кэша и равенство провайдеров', () {
+    final a = okiImageCacheFileName('https://okiok.ru/uploads/a.jpg');
+    final b = okiImageCacheFileName('https://okiok.ru/uploads/a.jpg');
+    final c = okiImageCacheFileName('https://okiok.ru/uploads/b.jpg');
+    expect(a, b);
+    expect(a, isNot(c));
+    expect(a, endsWith('.img'));
+
+    const p1 = OkiDiskImage('https://okiok.ru/uploads/a.jpg');
+    const p2 = OkiDiskImage('https://okiok.ru/uploads/a.jpg');
+    const p3 = OkiDiskImage('https://okiok.ru/uploads/a.jpg', headers: {'Authorization': 'Bearer x'});
+    expect(p1, p2);
+    expect(p1.hashCode, p2.hashCode);
+    expect(p1, isNot(p3));
+  });
+
   testWidgets('OkiImage декодирует картинку под ширину виджета (ResizeImage)', (tester) async {
     await tester.pumpWidget(
       ChangeNotifierProvider<AppState>.value(
@@ -38,7 +54,7 @@ void main() {
     final resize = img.image as ResizeImage;
     expect(resize.width, okiDecodeWidthPx(100, 3));
     expect(resize.policy, ResizeImagePolicy.fit);
-    expect(resize.imageProvider, isA<NetworkImage>());
+    expect(resize.imageProvider, isA<OkiDiskImage>());
     // Пока картинка не загрузилась, нет анимированного спиннера.
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });

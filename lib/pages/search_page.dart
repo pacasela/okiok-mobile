@@ -282,15 +282,7 @@ class _SearchPageState extends State<SearchPage> {
                 ? 'Результаты: «$_query»'
                 : 'Все объявления';
 
-    return AppShell(
-      activePath: category != null ? '/category/${category.slug}' : '/search',
-      child: RefreshIndicator(
-        onRefresh: _load,
-        color: c.primary,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 0, OkiMetrics.pagePadding, 28),
-          children: [
+    final headerChildren = <Widget>[
             const SizedBox(height: 20),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -445,43 +437,42 @@ class _SearchPageState extends State<SearchPage> {
                 actionLabel: 'Показать все объявления',
                 onAction: _resetAll,
               )
-            else ...[
-              _StaticListingWrap(listings: _results),
-              if (_hasMore) ...[
-                const SizedBox(height: 14),
-                OutlinedButton(
-                  onPressed: _loadingMore ? null : () => _load(more: true),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
-                  child: _loadingMore
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                      : Text('Показать ещё${_total > _results.length ? ' (${_total - _results.length})' : ''}'),
+    ];
+
+    return AppShell(
+      activePath: category != null ? '/category/${category.slug}' : '/search',
+      child: RefreshIndicator(
+        onRefresh: _load,
+        color: c.primary,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 0, OkiMetrics.pagePadding, 0),
+              sliver: SliverList.list(children: headerChildren),
+            ),
+            if (!_loading && _results.isNotEmpty)
+              SliverListingGrid(
+                listings: _results,
+                padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 0, OkiMetrics.pagePadding, 0),
+              ),
+            if (!_loading && _results.isNotEmpty && _hasMore)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 14, OkiMetrics.pagePadding, 0),
+                sliver: SliverToBoxAdapter(
+                  child: OutlinedButton(
+                    onPressed: _loadingMore ? null : () => _load(more: true),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                    child: _loadingMore
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Text('Показать ещё${_total > _results.length ? ' (${_total - _results.length})' : ''}'),
+                  ),
                 ),
-              ],
-            ],
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 28)),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _StaticListingWrap extends StatelessWidget {
-  const _StaticListingWrap({required this.listings});
-  final List<Listing> listings;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final w = (constraints.maxWidth - OkiMetrics.gridGap) / 2;
-        return Wrap(
-          spacing: OkiMetrics.gridGap,
-          runSpacing: OkiMetrics.gridGap,
-          children: [
-            for (final l in listings) SizedBox(width: w, child: ListingCard(listing: l)),
-          ],
-        );
-      },
     );
   }
 }

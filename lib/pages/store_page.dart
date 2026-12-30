@@ -152,9 +152,12 @@ class _StorePageState extends State<StorePage> {
 
     return AppShell(
       activePath: '/stores',
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 14, OkiMetrics.pagePadding, 28),
-        children: [
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 14, OkiMetrics.pagePadding, 0),
+            sliver: SliverList.list(
+              children: [
           Row(
             children: [
               InkWell(
@@ -247,13 +250,19 @@ class _StorePageState extends State<StorePage> {
               title: 'Объявлений пока нет',
               message: 'В магазине нет активных товаров.',
             )
-          else
-            ListingGrid(listings: listings, shrinkWrap: true, physics: const NeverScrollableScrollPhysics()),
+              ],
+            ),
+          ),
+          if (listings.isNotEmpty)
+            SliverListingGrid(
+              listings: listings,
+              padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 0, OkiMetrics.pagePadding, 0),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 28)),
         ],
       ),
     );
   }
-
   Widget _meta(OkiColors c, IconData icon, String text) {
     return Row(
       mainAxisSize: MainAxisSize.min,

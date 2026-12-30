@@ -422,6 +422,52 @@ class ListingGrid extends StatelessWidget {
   }
 }
 
+/// Ленивая сетка объявлений (2 колонки) для `CustomScrollView`:
+/// строки строятся только по мере прокрутки, карточки в строке выровнены
+/// по высоте. Используется на главной, в поиске и избранном.
+class SliverListingGrid extends StatelessWidget {
+  const SliverListingGrid({
+    super.key,
+    required this.listings,
+    this.padding = EdgeInsets.zero,
+    this.gap = OkiMetrics.gridGap,
+  });
+
+  final List<Listing> listings;
+  final EdgeInsetsGeometry padding;
+  final double gap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverPadding(
+      padding: padding,
+      sliver: SliverList.builder(
+        itemCount: (listings.length + 1) ~/ 2,
+        itemBuilder: (context, row) {
+          final i = row * 2;
+          final hasSecond = i + 1 < listings.length;
+          final hasNextRow = i + 2 < listings.length;
+          return Padding(
+            padding: EdgeInsets.only(bottom: hasNextRow ? gap : 0),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: ListingCard(listing: listings[i])),
+                  if (hasSecond) ...[
+                    SizedBox(width: gap),
+                    Expanded(child: ListingCard(listing: listings[i + 1])),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 class ListingGridSkeleton extends StatelessWidget {
   const ListingGridSkeleton({super.key, this.count = 6});
   final int count;
