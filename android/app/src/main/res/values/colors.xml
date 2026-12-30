@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launch_background">#081226</color>
-    <!-- Фон adaptive-иконки (виден только на случай, если маска лаунчера
-         выйдет за пределы foreground; основной слой — без ободка). -->
+    <!-- Непрозрачный фон adaptive-иконки: без него прозрачные 1–2 px по краю
+         исходника показывались чёрной полоской на тёмной обоях. -->
     <color name="ic_launcher_background">#0B3F8F</color>
 </resources>
