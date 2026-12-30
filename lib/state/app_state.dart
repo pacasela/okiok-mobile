@@ -57,10 +57,10 @@ class AppState extends ChangeNotifier {
   // ── Настройки интерфейса ──
   ThemeVariant _theme = ThemeVariant.light;
   ThemeVariant get theme => _theme;
-  OkiTabMotionVariant _tabMotion = OkiTabMotionVariant.morph;
-  OkiTabMotionVariant get tabMotion => _tabMotion;
-  OkiLikeMotionVariant _likeMotion = OkiLikeMotionVariant.heartPop;
-  OkiLikeMotionVariant get likeMotion => _likeMotion;
+  /// Анимации фиксированные: настройка убрана из меню профиля.
+  /// Вкладки — «Пружинный отскок», реакция «Нравится» — «Мягкий отскок».
+  OkiTabMotionVariant get tabMotion => OkiTabMotionVariant.bounce;
+  OkiLikeMotionVariant get likeMotion => OkiLikeMotionVariant.bounce;
   String _city = '';
   String get city => _city;
   List<String> cities = const [];
@@ -318,8 +318,6 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     _theme = ThemeVariantX.fromId(_prefs!.getString('board_theme'));
-    _tabMotion = OkiTabMotionVariantX.fromId(_prefs!.getString('okiok_tab_motion'));
-    _likeMotion = OkiLikeMotionVariantX.fromId(_prefs!.getString('okiok_like_motion'));
     _city = _prefs!.getString('board_city') ?? '';
     ads.attachPrefs(_prefs!);
     ads.updateRegion(_city);
@@ -577,20 +575,6 @@ class AppState extends ChangeNotifier {
     if (_theme == variant) return;
     _theme = variant;
     _prefs?.setString('board_theme', variant.id);
-    notifyListeners();
-  }
-
-  void setTabMotion(OkiTabMotionVariant variant) {
-    if (_tabMotion == variant) return;
-    _tabMotion = variant;
-    _prefs?.setString('okiok_tab_motion', variant.id);
-    notifyListeners();
-  }
-
-  void setLikeMotion(OkiLikeMotionVariant variant) {
-    if (_likeMotion == variant) return;
-    _likeMotion = variant;
-    _prefs?.setString('okiok_like_motion', variant.id);
     notifyListeners();
   }
 

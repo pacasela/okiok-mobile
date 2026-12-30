@@ -15,7 +15,6 @@ import 'widgets/ads.dart';
 import 'widgets/common.dart';
 import 'pages/admin/admin_page.dart';
 import 'pages/auth_page.dart';
-import 'pages/auto_replies_page.dart';
 import 'pages/catalog_page.dart';
 import 'pages/chat_page.dart';
 import 'pages/company_page.dart';
@@ -490,8 +489,6 @@ Route<dynamic> _buildRoute(RouteSettings settings) {
     page = SearchPage(args: searchArgsFromQuery(query, extra: arguments));
   } else if (isPath('/saved-searches')) {
     page = const SavedSearchesPage();
-  } else if (isPath('/auto-replies')) {
-    page = const AutoRepliesPage();
   } else if (segments.length == 2 && segments[0] == 'category') {
     final slug = segments[1];
     page = SearchPage(args: searchArgsFromQuery(query, extra: {'categorySlug': slug, ...arguments}));

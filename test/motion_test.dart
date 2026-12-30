@@ -1,19 +1,12 @@
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:okiok_mobile/core/motion.dart';
-import 'package:okiok_mobile/data/api_client.dart';
 import 'package:okiok_mobile/state/app_state.dart';
 import 'package:okiok_mobile/theme/app_theme.dart';
 import 'package:okiok_mobile/theme/tokens.dart';
-import 'package:okiok_mobile/widgets/header.dart';
 import 'package:okiok_mobile/widgets/oki_motion.dart';
 
 const _tabs = [
@@ -43,11 +36,11 @@ void main() {
 
   test('реестр анимаций: известные id и безопасные значения по умолчанию', () {
     expect(OkiTabMotionVariantX.fromId('bounce'), OkiTabMotionVariant.bounce);
-    expect(OkiTabMotionVariantX.fromId('неизвестно'), OkiTabMotionVariant.morph);
-    expect(OkiTabMotionVariantX.fromId(null), OkiTabMotionVariant.morph);
+    expect(OkiTabMotionVariantX.fromId('неизвестно'), OkiTabMotionVariant.bounce);
+    expect(OkiTabMotionVariantX.fromId(null), OkiTabMotionVariant.bounce);
     expect(OkiLikeMotionVariantX.fromId('confetti'), OkiLikeMotionVariant.confetti);
-    expect(OkiLikeMotionVariantX.fromId('неизвестно'), OkiLikeMotionVariant.heartPop);
-    expect(OkiLikeMotionVariantX.fromId(null), OkiLikeMotionVariant.heartPop);
+    expect(OkiLikeMotionVariantX.fromId('неизвестно'), OkiLikeMotionVariant.bounce);
+    expect(OkiLikeMotionVariantX.fromId(null), OkiLikeMotionVariant.bounce);
 
     for (final variant in OkiTabMotionVariant.values) {
       expect(variant.label, isNotEmpty);
@@ -122,46 +115,16 @@ void main() {
     });
   }
 
-  testWidgets('меню «Анимации»: варианты выбираются и сохраняются', (tester) async {
-    _setSize(tester);
-    SharedPreferences.setMockInitialValues({});
-    final state = AppState(
-      api: ApiClient(
-        baseUrl: 'https://cms.example.test/api',
-        client: MockClient((request) async => http.Response.bytes(
-              utf8.encode(jsonEncode({})),
-              200,
-              headers: {'content-type': 'application/json; charset=utf-8'},
-            )),
-      ),
-    );
+  test('анимации фиксированы: пружинный отскок и мягкий отскок, старая настройка игнорируется', () async {
+    // Даже если в SharedPreferences остались старые значения от прежней
+    // настройки «Анимации», приложение использует фиксированные варианты.
+    SharedPreferences.setMockInitialValues({
+      'okiok_tab_motion': 'morph',
+      'okiok_like_motion': 'confetti',
+    });
+    final state = AppState();
     await state.init();
-
-    await tester.pumpWidget(_wrap(const SizedBox.shrink(key: Key('motion-host')), state: state));
-    unawaited(showMotionSheet(tester.element(find.byKey(const Key('motion-host')))));
-    await tester.pump();
-    await tester.pumpAndSettle();
-
-    expect(find.text('Анимации'), findsWidgets);
-    expect(find.text('Предпросмотр'), findsOneWidget);
-    expect(find.text('Анимация вкладок'), findsOneWidget);
-    expect(find.text('Реакция «Нравится»'), findsOneWidget);
-
-    await tester.tap(find.text('Пружинный отскок').first);
-    await tester.pumpAndSettle();
     expect(state.tabMotion, OkiTabMotionVariant.bounce);
-
-    await tester.ensureVisible(find.text('Конфетти').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Конфетти').first);
-    await tester.pumpAndSettle();
-    expect(state.likeMotion, OkiLikeMotionVariant.confetti);
-
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('okiok_tab_motion'), 'bounce');
-    expect(prefs.getString('okiok_like_motion'), 'confetti');
-    Navigator.of(tester.element(find.byKey(const Key('motion-host')))).pop();
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
+    expect(state.likeMotion, OkiLikeMotionVariant.bounce);
   });
 }

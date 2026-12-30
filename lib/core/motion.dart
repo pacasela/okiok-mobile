@@ -29,7 +29,7 @@ extension OkiTabMotionVariantX on OkiTabMotionVariant {
     for (final variant in OkiTabMotionVariant.values) {
       if (variant.id == id) return variant;
     }
-    return OkiTabMotionVariant.morph;
+    return OkiTabMotionVariant.bounce;
   }
 }
 
@@ -57,6 +57,6 @@ extension OkiLikeMotionVariantX on OkiLikeMotionVariant {
     for (final variant in OkiLikeMotionVariant.values) {
       if (variant.id == id) return variant;
     }
-    return OkiLikeMotionVariant.heartPop;
+    return OkiLikeMotionVariant.bounce;
   }
 }

@@ -827,25 +827,6 @@ class ApiClient {
     await send('POST', '/notifications/read-all');
   }
 
-  // ─────────────────────────────── Автоответы ───────────────────────────────
-
-  Future<List<Map<String, dynamic>>> fetchAutoReplies() async =>
-      asList(await send('GET', '/auto-replies'));
-
-  Future<Map<String, dynamic>> createAutoReply({required String trigger, required String response}) async {
-    final json = asMap(await send('POST', '/auto-replies', body: {'trigger': trigger.trim(), 'response': response.trim(), 'is_active': true}));
-    return json['data'] is Map ? asMap(json['data']) : json;
-  }
-
-  Future<Map<String, dynamic>> updateAutoReply(String id, Map<String, dynamic> patch) async {
-    final json = asMap(await send('PATCH', '/auto-replies/${Uri.encodeComponent(id)}', body: patch));
-    return json['data'] is Map ? asMap(json['data']) : json;
-  }
-
-  Future<void> deleteAutoReply(String id) async {
-    await send('DELETE', '/auto-replies/${Uri.encodeComponent(id)}');
-  }
-
   // ──────────────────────────────── Отзывы ────────────────────────────────
 
   /// `GET /reviews/:targetType/:targetId` (`getReviews` из веб-версии).
