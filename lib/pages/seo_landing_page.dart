@@ -61,6 +61,9 @@ class _SeoLandingPageState extends State<SeoLandingPage> {
     final key = (l['filter_key'] ?? '').toString();
     final value = (l['filter_value'] ?? '').toString();
     if (key.isEmpty || value.isEmpty) return const {};
+    // filter_key='region' — это не характеристика категории, а фильтр региона
+    // (ДНР/ЛНР/Крым/новые регионы): уходит отдельным query-параметром region.
+    if (key == 'region') return const {};
     return {key: value};
   }
 
@@ -83,6 +86,9 @@ class _SeoLandingPageState extends State<SeoLandingPage> {
       final res = await api.fetchListingsPage(
         categorySlug: (l?['category_slug'] ?? '').toString().isNotEmpty ? '${l!['category_slug']}' : null,
         city: (l?['city'] ?? '').toString().isNotEmpty ? '${l!['city']}' : null,
+        region: (l?['filter_key'] ?? '') == 'region' && (l?['filter_value'] ?? '').toString().isNotEmpty
+            ? '${l!['filter_value']}'
+            : null,
         categoryFilters: _landingFilters(),
         page: page,
         limit: _perPage,
