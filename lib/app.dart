@@ -339,7 +339,10 @@ class _OkiAppState extends State<OkiApp> {
         // первого кадра и успевает загрузить объявления/магазины, пока идёт
         // анимация. Сплэш уходит только после первой загрузки главной (или по
         // таймауту-страховке), чтобы не показывать скелетоны после него.
-        final waitingHome = !state.homeLoadedOnce && !_splashTimedOut;
+        // Ждём не только JSON главной, но и декодирование первых картинок
+        // (обложки магазинов, карточки ленты, VIP) — иначе после сплэша они
+        // продолжают подгружаться на глазах. Страховка по таймауту остаётся.
+        final waitingHome = (!state.homeLoadedOnce || !state.homeImagesReady) && !_splashTimedOut;
         final showSplash = !state.initialized || !_splashDone || waitingHome;
         // Проверка обновлений RuStore — один раз после сплэша.
         if (state.initialized && _splashDone && !_updateCheckStarted) {

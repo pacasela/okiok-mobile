@@ -270,6 +270,10 @@ void main() {
 
     expect(find.text('Каталог'), findsOneWidget);
     expect(find.text('Электроника'), findsWidgets);
+    // Главная на слайверах: секция ниже вьюпорта строится лениво, поэтому
+    // доскролливаем до неё (раньше Column строил всё дерево сразу).
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await tester.pump();
     expect(find.text('Новые объявления'), findsOneWidget);
     // Блок hero «Найдите всё, что нужно» в приложении убран.
     expect(find.text('Тестовый заголовок'), findsNothing);

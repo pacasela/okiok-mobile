@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:flutter/widgets.dart' show ImageProvider, WidgetsBinding;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/formatters.dart';
+import '../core/oki_images.dart';
 import '../core/motion.dart';
 import '../core/rustore_review.dart';
 import '../data/api_client.dart';
@@ -52,6 +54,13 @@ class AppState extends ChangeNotifier {
   /// скелетоны объявлений/магазинов.
   bool _homeLoadedOnce = false;
   bool get homeLoadedOnce => _homeLoadedOnce;
+
+  /// Первые картинки главной (обложки магазинов, лента, VIP) уже
+  /// декодированы в ImageCache. Сплэш ждёт этот флаг, чтобы после него на
+  /// главной не подгружались картинки «с нуля».
+  bool _homeImagesReady = false;
+  bool get homeImagesReady => _homeImagesReady;
+
   String? homeError;
 
   // ── Настройки интерфейса ──
@@ -66,8 +75,23 @@ class AppState extends ChangeNotifier {
   List<String> cities = const [];
 
   SiteSettings settings = const SiteSettings();
-  List<Category> categories = const [];
-  List<Category> get rootCategories => categories.where((c) => c.parentId == null).toList();
+
+  List<Category> _categories = const [];
+  List<Category>? _rootCategories;
+
+  /// Полное дерево категорий (для каталога, поиска и формы объявления).
+  List<Category> get categories => _categories;
+  set categories(List<Category> value) {
+    _categories = value;
+    _rootCategories = null;
+  }
+
+  /// Корневые категории для главной. На старте приходят лёгким запросом
+  /// `?root=1`, полное дерево догружается в фоне и обновляет этот список.
+  List<Category> get rootCategories =>
+      _rootCategories ?? _categories.where((c) => c.parentId == null).toList();
+
+  Future<void>? _categoriesFuture;
 
   List<Listing> listings = const [];
   List<Listing> featured = const [];
@@ -387,6 +411,7 @@ class AppState extends ChangeNotifier {
     // Обновление главной — удобный момент перепроверить, включён ли модуль
     // рекламы на сервере (модуль могли включить/выключить в админке).
     unawaited(ads.checkModule(force: true));
+    var loaded = false;
     try {
       Future<Map<String, dynamic>> homePage() async {
         try {
@@ -420,9 +445,30 @@ class AppState extends ChangeNotifier {
         }
       }
 
+      // Главной нужны только корневые категории (13 штук), а не всё дерево
+      // на ~400 КБ. Полное дерево догружается в фоне после первой отрисовки.
+      Future<Map<String, dynamic>> homeCategories() async {
+        try {
+          final roots = await api.fetchRootCategories();
+          if (roots.isNotEmpty) {
+            return {
+              'tree': _flattenRemoteCategories(roots.map(Category.fromJson).toList()),
+              'full': false,
+            };
+          }
+        } catch (_) {
+          // Старый сервер или ошибка — падаем обратно на полное дерево.
+        }
+        final all = await api.fetchCategories();
+        return {
+          'tree': _flattenRemoteCategories(all.map(Category.fromJson).toList()),
+          'full': true,
+        };
+      }
+
       final results = await Future.wait<dynamic>([
         api.fetchSettings(),
-        api.fetchCategories(),
+        homeCategories(),
         // VIP показываются отдельной каруселью — в общей ленте не дублируем.
         homePage(),
         api.fetchFeatured(limit: 10),
@@ -433,7 +479,9 @@ class AppState extends ChangeNotifier {
       ]).timeout(const Duration(seconds: 14));
 
       final remoteSettings = SiteSettings.fromJson(ApiClient.asMap(results[0]));
-      final remoteCategories = ApiClient.asList(results[1]).map(Category.fromJson).toList();
+      final categoryPack = ApiClient.asMap(results[1]);
+      final remoteCategories = (categoryPack['tree'] as List?)?.cast<Category>() ?? const <Category>[];
+      final categoriesAreFull = categoryPack['full'] == true;
       final firstPage = ApiClient.asMap(results[2]);
       final remoteListings = ApiClient.asList(firstPage['listings']).map(Listing.fromJson).toList();
       final remoteFeatured = ApiClient.asList(results[3]).map(Listing.fromJson).toList();
@@ -442,7 +490,12 @@ class AppState extends ChangeNotifier {
       final remotePremium = ApiClient.asList(results[7]).map(Company.fromJson).where((c) => c.name.isNotEmpty).toList();
 
       settings = remoteSettings;
-      categories = _flattenRemoteCategories(remoteCategories);
+      if (categoriesAreFull || _categories.isEmpty) {
+        _rootCategories = remoteCategories;
+      }
+      if (categoriesAreFull) {
+        _categories = remoteCategories;
+      }
       homeConfig = ApiClient.asMap(results[5]);
       homeTotal = int.tryParse('${firstPage['total']}') ?? remoteListings.length;
       _homePage = 1;
@@ -468,11 +521,118 @@ class AppState extends ChangeNotifier {
       homeShops = remoteShops.isEmpty ? remoteCompanies : remoteShops;
       premiumCompanies = remotePremium;
       unawaited(loadGeography());
+      if (!categoriesAreFull && _categories.isEmpty) {
+        unawaited(_loadAllCategories());
+      }
+      loaded = true;
     } catch (e) {
       homeError = e is ApiException ? e.message : 'Не удалось загрузить данные. Проверьте подключение к интернету.';
     } finally {
       loadingHome = false;
       _homeLoadedOnce = true;
+      notifyListeners();
+    }
+    if (!_homeImagesReady) {
+      if (loaded) {
+        await _preloadHomeImages();
+      } else {
+        _homeImagesReady = true;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Фоновая загрузка полного дерева категорий: не задерживает сплэш и
+  /// главную, но после завершения каталог/поиск/форма получают все разделы.
+  Future<void> _loadAllCategories() {
+    if (_categories.isNotEmpty) return Future<void>.value();
+    final existing = _categoriesFuture;
+    if (existing != null) return existing;
+    final fut = () async {
+      try {
+        final rows = await api.fetchCategories();
+        final tree = _flattenRemoteCategories(rows.map(Category.fromJson).toList());
+        if (tree.isEmpty) return;
+        _categories = tree;
+        _rootCategories = tree;
+        notifyListeners();
+      } catch (_) {
+        // Повторим при следующем обновлении главной / открытии каталога.
+      } finally {
+        _categoriesFuture = null;
+      }
+    }();
+    _categoriesFuture = fut;
+    return fut;
+  }
+
+  /// Публичная гарантия полного дерева категорий для экранов, которым нужны
+  /// подкатегории (каталог, поиск, создание объявления).
+  Future<void> ensureAllCategories() => _loadAllCategories();
+
+  /// Предзагрузка картинок первого экрана главной в ImageCache с теми же
+  /// ключами ResizeImage, что использует OkiImage. Вызывается после загрузки
+  /// данных, пока ещё виден сплэш: когда он уходит, картинки уже на месте.
+  Future<void> _preloadHomeImages() async {
+    final providers = <ImageProvider>[];
+    final seen = <String>{};
+    try {
+      final views = WidgetsBinding.instance.platformDispatcher.views;
+      if (views.isNotEmpty) {
+        final view = views.first;
+        final dpr = view.devicePixelRatio;
+        final screenWidth = view.physicalSize.width / dpr;
+        final contentWidth = screenWidth - 2 * OkiMetrics.pagePadding;
+        final itemWidth = (contentWidth - OkiMetrics.gridGap) / 2;
+        if (contentWidth > 0 && itemWidth > 0) {
+          final itemPx = okiDecodeWidthPx(itemWidth, dpr);
+          final premiumPx = okiDecodeWidthPx(200, dpr);
+          final logoPx = okiDecodeWidthPx(52, dpr);
+
+          void add(String? raw, int px) {
+            if (raw == null || raw.isEmpty) return;
+            final resolved = okiResolveImageUrl(raw);
+            if (!seen.add('$resolved|$px')) return;
+            final headers = okiImageHeadersFor(resolved, token);
+            final provider = okiNetworkImageProvider(raw, widthPx: px, headers: headers);
+            if (provider != null) providers.add(provider);
+          }
+
+          // Лента на главной сортируется по createdAt desc — берём те же
+          // первые карточки, что окажутся на экране.
+          final feed = [...listings]
+            ..sort((a, b) => (b.createdAt ?? '').compareTo(a.createdAt ?? ''));
+          for (final listing in feed.take(4)) {
+            if (listing.images.isNotEmpty) add(listing.images.first, itemPx);
+          }
+          for (final listing in featured.take(4)) {
+            if (listing.images.isNotEmpty) add(listing.images.first, itemPx);
+          }
+          final shops = homeShops.isNotEmpty ? homeShops : companies;
+          for (final company in shops.take(2)) {
+            add(company.coverImage, itemPx);
+            add(company.logo, logoPx);
+          }
+          for (final company in premiumCompanies.take(2)) {
+            add(company.coverImage, premiumPx);
+            add(company.logo, logoPx);
+          }
+        }
+      }
+    } catch (_) {
+      // Геометрия недоступна (например, в unit-тестах) — грузим как обычно.
+    }
+
+    if (providers.isNotEmpty) {
+      try {
+        await Future.wait(providers.map(okiPrecacheImageProvider))
+            .timeout(const Duration(seconds: 6));
+      } catch (_) {
+        // Таймаут/ошибка сети не должны держать сплэш дольше страховки.
+      }
+    }
+    if (!_homeImagesReady) {
+      _homeImagesReady = true;
       notifyListeners();
     }
   }

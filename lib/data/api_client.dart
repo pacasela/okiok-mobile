@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 
@@ -81,7 +82,7 @@ class ApiClient {
         default:
           throw ApiException('Неподдерживаемый метод $method');
       }
-      return _decode(res);
+      return await _decode(res);
     } on ApiException {
       rethrow;
     } on TimeoutException {
@@ -95,11 +96,18 @@ class ApiClient {
     }
   }
 
-  dynamic _decode(http.Response res) {
+  /// Крупные JSON-ответы (например, дерево категорий ~400 КБ) декодируем в
+  /// отдельном изоляте, чтобы не ронять кадры на UI-потоке.
+  Future<dynamic> _decode(http.Response res) async {
     dynamic json;
     if (res.bodyBytes.isNotEmpty) {
       try {
-        json = jsonDecode(utf8.decode(res.bodyBytes));
+        final bytes = res.bodyBytes;
+        if (bytes.length >= 64 * 1024) {
+          json = await Isolate.run(() => jsonDecode(utf8.decode(bytes)));
+        } else {
+          json = jsonDecode(utf8.decode(bytes));
+        }
       } catch (_) {
         json = null;
       }
@@ -174,6 +182,12 @@ class ApiClient {
   }
 
   Future<List<Map<String, dynamic>>> fetchCategories() async => asList(await send('GET', '/categories'));
+
+  /// Лёгкий список только корневых категорий для главной (`?root=1`):
+  /// не тянет ~400 КБ полного дерева на старте. Полное дерево догружается
+  /// в фоне после главной и нужно каталогу/поиску/форме объявления.
+  Future<List<Map<String, dynamic>>> fetchRootCategories() async =>
+      asList(await send('GET', '/categories', query: {'root': '1'}));
 
   // ─────────────────────────── Модули и реклама (modules/ads) ───────────────────────────
 
@@ -1481,7 +1495,7 @@ class ApiClient {
     try {
       final streamed = await _http.send(request).timeout(timeout);
       final res = await http.Response.fromStream(streamed).timeout(timeout);
-      final data = _decode(res);
+      final data = await _decode(res);
       dynamic raw;
       if (data is Map) {
         raw = data['url'] ?? data['path'] ?? data['file_url'];

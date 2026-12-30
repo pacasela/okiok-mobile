@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../core/app_config.dart';
+import '../core/oki_images.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
 
@@ -19,6 +19,12 @@ Uint8List? _decodeDataUri(String uri) {
 }
 
 /// Сетевой image с мягким placeholder и запасной иконкой (как `.ok-empty-image`).
+///
+/// Картинка декодируется под фактическую ширину виджета (× DPR), а не в
+/// исходном размере: это главный источник лагов и прогрессирующей загрузки
+/// картинок на главной. Пока imagem грузится, показывается статичная
+/// подложка без анимированного спиннера (20 одновременных спиннеров
+/// заставляли перерисовываться весь экран каждый кадр).
 class OkiImage extends StatelessWidget {
   const OkiImage({super.key, this.url, this.fit = BoxFit.cover, this.icon, this.iconSize = 30, this.fallbackColor});
 
@@ -28,14 +34,7 @@ class OkiImage extends StatelessWidget {
   final double iconSize;
   final Color? fallbackColor;
 
-  static String resolveUrl(String raw) {
-    if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
-    if (raw.startsWith('/')) {
-      final origin = AppConfig.siteUrl;
-      return origin.isEmpty ? raw : '$origin$raw';
-    }
-    return raw;
-  }
+  static String resolveUrl(String raw) => okiResolveImageUrl(raw);
 
   @override
   Widget build(BuildContext context) {
@@ -56,37 +55,38 @@ class OkiImage extends StatelessWidget {
         width: double.infinity,
         height: double.infinity,
         gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
         errorBuilder: (context, error, stack) => fallback,
       );
     }
-    final resolved = resolveUrl(u);
-    // Приватные вложения чатов требуют Bearer-токен: <img>/Image.network
-    // сам по себе его не отправит.
+    // Приватные вложения чатов требуют Bearer-токен: Image.network сам по
+    // себе его не отправит.
     final token = context.read<AppState>().api.token;
-    final isApiFile = Uri.tryParse(resolved)?.path.startsWith('/api/') ?? false;
-    final headers = isApiFile && token != null && token.isNotEmpty
-        ? {'Authorization': 'Bearer $token'}
-        : null;
-    return Image.network(
-      resolved,
-      headers: headers,
-      fit: fit,
-      width: double.infinity,
-      height: double.infinity,
-      gaplessPlayback: true,
-      loadingBuilder: (context, child, progress) {
-        if (progress == null) return child;
-        return Container(
-          color: fallbackColor ?? c.container,
-          alignment: Alignment.center,
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2, color: c.outline),
-          ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final logicalWidth = constraints.hasBoundedWidth && constraints.maxWidth.isFinite && constraints.maxWidth > 0
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final widthPx = okiDecodeWidthPx(logicalWidth, MediaQuery.devicePixelRatioOf(context));
+        final resolved = okiResolveImageUrl(u);
+        final headers = okiImageHeadersFor(resolved, token);
+        final provider = okiNetworkImageProvider(u, widthPx: widthPx, headers: headers);
+        if (provider == null) return fallback;
+        return Image(
+          image: provider,
+          fit: fit,
+          width: double.infinity,
+          height: double.infinity,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.low,
+          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+            if (wasSynchronouslyLoaded || frame != null) return child;
+            // Статичная подложка вместо крутящегося спиннера.
+            return Container(color: fallbackColor ?? c.container);
+          },
+          errorBuilder: (context, error, stack) => fallback,
         );
       },
-      errorBuilder: (context, error, stack) => fallback,
     );
   }
 }

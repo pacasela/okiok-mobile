@@ -47,9 +47,13 @@ class _OkiHeaderState extends State<OkiHeader> {
   @override
   Widget build(BuildContext context) {
     final c = context.oki;
-    final state = context.watch<AppState>();
-    final unreadNotif = state.unreadNotificationsCount;
-    final initial = state.user == null ? null : initialsOf(state.user!.name);
+    // Узкие select вместо watch всего AppState: шапка не перестраивается
+    // при загрузке ленты, избранном и других изменениях, не влияющих на неё.
+    final unreadNotif = context.select<AppState, int>((s) => s.unreadNotificationsCount);
+    final loggedIn = context.select<AppState, bool>((s) => s.isLoggedIn);
+    final userName = context.select<AppState, String?>((s) => s.user?.name);
+    final themeLight = context.select<AppState, bool>((s) => s.theme == ThemeVariant.light);
+    final initial = userName == null ? null : initialsOf(userName);
 
     return Container(
       decoration: BoxDecoration(
@@ -93,7 +97,7 @@ class _OkiHeaderState extends State<OkiHeader> {
                       tooltip: 'Поиск',
                       onTap: _toggleSearch,
                     ),
-                    if (state.isLoggedIn) ...[
+                    if (loggedIn) ...[
                       const SizedBox(width: 7),
                       OkiCircleIconButton(
                         icon: Icons.notifications_none_rounded,
@@ -105,7 +109,7 @@ class _OkiHeaderState extends State<OkiHeader> {
                     ],
                     const SizedBox(width: 7),
                     OkiCircleIconButton(
-                      icon: state.theme == ThemeVariant.light ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+                      icon: themeLight ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
                       filled: false,
                       tooltip: 'Цветовая тема',
                       onTap: () => showThemeSheet(context),
