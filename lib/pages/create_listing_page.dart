@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
+import '../widgets/rules_link.dart';
 
 /// Описание шага визарда подачи объявления (`FALLBACK_STEPS` из `CreateListingPage.tsx`).
 class _WizardStep {
@@ -947,7 +948,9 @@ class _CreateListingPageState extends State<CreateListingPage> {
             'Заполните информацию — после проверки объявление появится в поиске.',
             style: TextStyle(fontSize: 13.5, height: 1.45, color: c.muted),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 2),
+          const RulesLink(),
+          const SizedBox(height: 10),
           _buildStepper(c),
           const SizedBox(height: 14),
           OkiCard(

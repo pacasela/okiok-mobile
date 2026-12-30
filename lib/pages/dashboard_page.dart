@@ -13,6 +13,7 @@ import '../theme/tokens.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/listing_card.dart';
+import '../widgets/rules_link.dart';
 
 /// Раздел личного кабинета.
 class DashSection {
@@ -2426,7 +2427,9 @@ class _StoryComposerSheetState extends State<_StoryComposerSheet> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
+                const RulesLink(label: 'Правила размещения и видео-шопсов'),
+                const SizedBox(height: 8),
                 OkiLabeledField(
                   label: 'Название товара',
                   child: TextField(

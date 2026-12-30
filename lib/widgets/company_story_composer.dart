@@ -7,6 +7,7 @@ import '../core/image_upload.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'rules_link.dart';
 
 /// Форма публикации шопса магазина (`CompanyStoriesPanel` из
 /// `DashboardPage.tsx`): видео + подпись + необязательная привязка к товару.
@@ -170,6 +171,9 @@ class _CompanyStoryComposerState extends State<CompanyStoryComposer> {
                     IconButton(onPressed: _publishing ? null : () => Navigator.of(context).pop(), icon: Icon(Icons.close_rounded, color: c.muted)),
                   ],
                 ),
+                const SizedBox(height: 2),
+                const RulesLink(label: 'Правила размещения и видео-шопсов'),
+                const SizedBox(height: 8),
                 if (freeRemaining != null && freeLimit != null) ...[
                   Text(
                     freeRemaining > 0
