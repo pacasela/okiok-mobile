@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../core/legal_docs.dart';
+import '../data/models.dart';
+import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
@@ -12,11 +15,42 @@ class StaticPage extends StatelessWidget {
 
   final String path;
 
+  /// Заглушка телефона из старых настроек — не показываем её пользователям.
+  static const _placeholderPhone = '+7 800 000-00-00';
+
+  /// Контакты берём из настроек сайта (`GET /api/settings`), а не из
+  /// захардкоженных заглушек: реквизиты, телефон и email меняются в админке.
+  List<MapEntry<String, String>> _contactSections(SiteSettings s) {
+    final name = s.contactName.trim();
+    final inn = s.contactInn.trim();
+    final phone = s.contactPhone.trim();
+    final email = s.contactEmail.trim();
+    final out = <MapEntry<String, String>>[];
+    if (name.isNotEmpty) {
+      out.add(MapEntry('Юридическое лицо', inn.isNotEmpty ? '$name\nИНН: $inn' : name));
+    } else if (inn.isNotEmpty) {
+      out.add(MapEntry('ИНН', inn));
+    }
+    if (phone.isNotEmpty && phone.replaceAll(' ', '') != _placeholderPhone.replaceAll(' ', '')) {
+      out.add(MapEntry('Телефон', phone));
+    }
+    if (email.isNotEmpty) out.add(MapEntry('Email', email));
+    out.add(MapEntry(
+      'Сотрудничество и реклама',
+      email.isNotEmpty
+          ? 'По вопросам сотрудничества и рекламы пишите на $email. Мы отвечаем в течение 24 часов в рабочие дни.'
+          : 'Свяжитесь с нами через службу поддержки в приложении.',
+    ));
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.oki;
     final doc = staticDocs[path] ?? const StaticDoc('Страница', []);
     final isContacts = path == '/contacts';
+    final settings = context.watch<AppState>().settings;
+    final sections = isContacts ? _contactSections(settings) : doc.sections;
 
     return AppShell(
       activePath: path,
@@ -28,7 +62,7 @@ class StaticPage extends StatelessWidget {
           const SizedBox(height: 6),
           Text(doc.title, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -1, height: 1.15, color: c.text)),
           const SizedBox(height: 16),
-          for (var i = 0; i < doc.sections.length; i++) ...[
+          for (var i = 0; i < sections.length; i++) ...[
             if (i > 0) const SizedBox(height: 12),
             OkiCard(
               padding: const EdgeInsets.all(18),
@@ -38,14 +72,14 @@ class StaticPage extends StatelessWidget {
                   Row(
                     children: [
                       Icon(
-                        isContacts ? _contactIcon(i) : Icons.description_outlined,
+                        isContacts ? _contactIcon(sections[i].key) : Icons.description_outlined,
                         size: 19,
                         color: c.primary,
                       ),
                       const SizedBox(width: 9),
                       Expanded(
                         child: Text(
-                          doc.sections[i].key,
+                          sections[i].key,
                           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text),
                         ),
                       ),
@@ -53,7 +87,7 @@ class StaticPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 9),
                   Text(
-                    doc.sections[i].value,
+                    sections[i].value,
                     style: TextStyle(fontSize: 13.5, height: 1.55, color: c.muted),
                   ),
                 ],
@@ -84,14 +118,11 @@ class StaticPage extends StatelessWidget {
     );
   }
 
-  IconData _contactIcon(int index) {
-    switch (index) {
-      case 0:
-        return Icons.support_agent_rounded;
-      case 1:
-        return Icons.mail_outline_rounded;
-      default:
-        return Icons.info_outline_rounded;
-    }
+  IconData _contactIcon(String title) {
+    if (title == 'Телефон') return Icons.phone_outlined;
+    if (title == 'Email') return Icons.mail_outline_rounded;
+    if (title == 'Юридическое лицо' || title == 'ИНН') return Icons.business_outlined;
+    if (title == 'Сотрудничество и реклама') return Icons.campaign_outlined;
+    return Icons.info_outline_rounded;
   }
 }

@@ -502,6 +502,8 @@ class SiteSettings {
     this.siteName = 'OkiOk',
     this.heroTitle = 'Найдите всё, что нужно',
     this.heroSubtitle = 'Покупайте и продавайте на OkiOk',
+    this.contactName = '',
+    this.contactInn = '',
     this.contactPhone = '',
     this.contactEmail = '',
     this.rules = '',
@@ -510,6 +512,8 @@ class SiteSettings {
   final String siteName;
   final String heroTitle;
   final String heroSubtitle;
+  final String contactName;
+  final String contactInn;
   final String contactPhone;
   final String contactEmail;
   final String rules;
@@ -519,8 +523,10 @@ class SiteSettings {
       siteName: nonEmpty(j['site_name']) ?? 'OkiOk',
       heroTitle: nonEmpty(j['hero_title']) ?? 'Найдите всё, что нужно',
       heroSubtitle: nonEmpty(j['hero_subtitle']) ?? 'Покупайте и продавайте на OkiOk',
-      contactPhone: (j['contact_phone'] ?? '').toString(),
-      contactEmail: (j['contact_email'] ?? '').toString(),
+      contactName: (j['contact_name'] ?? '').toString().trim(),
+      contactInn: (j['contact_inn'] ?? '').toString().trim(),
+      contactPhone: (j['contact_phone'] ?? '').toString().trim(),
+      contactEmail: (j['contact_email'] ?? '').toString().trim(),
       rules: (j['rules'] ?? '').toString(),
     );
   }
