@@ -246,9 +246,14 @@ class _AdminDomainsPageState extends State<AdminDomainsPage> {
     );
     if (!ok) return;
     try {
-      await api.approveAdminDomain(id);
+      final res = await api.approveAdminDomain(id);
       if (!mounted) return;
-      showOkiToast(context, 'Адрес подключён');
+      final tls = res['tls'] is Map ? Map<String, dynamic>.from(res['tls'] as Map) : null;
+      if (tls != null && tls['ok'] == false) {
+        showOkiToast(context, 'Заявка одобрена. SSL-сертификат выпускается — адрес заработает в течение пары минут');
+      } else {
+        showOkiToast(context, 'Адрес подключён');
+      }
       _load();
     } catch (e) {
       if (!mounted) return;
