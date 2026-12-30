@@ -54,7 +54,12 @@ class OkiApp extends StatefulWidget {
 
 class _OkiAppState extends State<OkiApp> {
   Timer? _splashTimer;
+  Timer? _splashMaxTimer;
   bool _splashDone = false;
+  // Страховка от бесконечного сплэша при очень медленной сети: даже если
+  // первая загрузка главной ещё не завершилась, через 10 секунд показываем
+  // приложение (там уже будет скелетон/ошибка с кнопкой «Повторить»).
+  bool _splashTimedOut = false;
 
   // Наблюдатель навигации для условий показа рекламных попапов.
   AdRouteObserver? _adRouteObserver;
@@ -73,6 +78,9 @@ class _OkiAppState extends State<OkiApp> {
     // проиграться, как в приложениях крупных компаний.
     _splashTimer = Timer(const Duration(milliseconds: 1800), () {
       if (mounted) setState(() => _splashDone = true);
+    });
+    _splashMaxTimer = Timer(const Duration(seconds: 10), () {
+      if (mounted) setState(() => _splashTimedOut = true);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -94,6 +102,7 @@ class _OkiAppState extends State<OkiApp> {
   @override
   void dispose() {
     _splashTimer?.cancel();
+    _splashMaxTimer?.cancel();
     unawaited(RuStoreUpdate.dispose());
     super.dispose();
   }
@@ -327,10 +336,12 @@ class _OkiAppState extends State<OkiApp> {
         builder: (_) => const NotFoundPage(),
       ),
       builder: (context, child) {
-        // Сплэш рисуется ПОВЕРХ приложения: главная успевает построиться и
-        // загрузить данные, пока показывается анимация. Затем он плавно
-        // растворяется, а приложение уже готово.
-        final showSplash = !state.initialized || !_splashDone;
+        // Сплэш рисуется ПОВЕРХ приложения: главная стартует в фоне ещё до
+        // первого кадра и успевает загрузить объявления/магазины, пока идёт
+        // анимация. Сплэш уходит только после первой загрузки главной (или по
+        // таймауту-страховке), чтобы не показывать скелетоны после него.
+        final waitingHome = !state.homeLoadedOnce && !_splashTimedOut;
+        final showSplash = !state.initialized || !_splashDone || waitingHome;
         // Проверка обновлений RuStore — один раз после сплэша.
         if (state.initialized && _splashDone && !_updateCheckStarted) {
           _updateCheckStarted = true;

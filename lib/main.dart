@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -12,15 +14,16 @@ Future<void> main() async {
   // из шапки/экрана, а не из системной серой подложки.
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(okiSystemUiOverlayStyle(dark: true));
+
+  final state = AppState();
+  // Инициализация и загрузка главной стартуют ДО первого кадра — сетевые
+  // запросы уходят параллельно показу сплэша, а не после него. Сплэш
+  // закрывается, когда первая загрузка главной уже завершена.
+  unawaited(state.init());
+
   runApp(
-    ChangeNotifierProvider<AppState>(
-      create: (_) {
-        final state = AppState();
-        // Инициализация идёт параллельно: до её завершения `OkiApp`
-        // показывает полноэкранный лоадер (`initialized == false`).
-        state.init();
-        return state;
-      },
+    ChangeNotifierProvider<AppState>.value(
+      value: state,
       child: const OkiApp(),
     ),
   );

@@ -13,7 +13,8 @@ import '../widgets/listing_card.dart';
 import '../widgets/shop_store_card.dart';
 
 /// Главная страница — перенос `HomePage.tsx` (мобильная вёрстка):
-/// hero → поиск → каталог (4×2 категорий) → магазины (карусель) → VIP → новые объявления.
+/// каталог (4×2 категорий) → магазины (карусель) → VIP → новые объявления.
+/// Блок hero «Найдите всё, что нужно» в приложении намеренно убран.
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -24,7 +25,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   String _sort = 'new';
 
-  static const _knownTypes = {'hero', 'categories', 'companies', 'stories', 'premium', 'featured', 'listings'};
+  static const _knownTypes = {'categories', 'companies', 'stories', 'premium', 'featured', 'listings'};
 
   List<Map<String, dynamic>> _modules(AppState state) {
     final raw = state.homeConfig['modules'];
@@ -48,7 +49,6 @@ class _HomePageState extends State<HomePage> {
       return list;
     }
     return const [
-      {'id': 'hero', 'type': 'hero', 'enabled': true, 'order': 0, 'settings': <String, dynamic>{}},
       {'id': 'categories', 'type': 'categories', 'enabled': true, 'order': 1, 'settings': <String, dynamic>{}},
       {'id': 'companies', 'type': 'companies', 'enabled': true, 'order': 2, 'settings': <String, dynamic>{}},
       {'id': 'premium', 'type': 'premium', 'enabled': true, 'order': 3, 'settings': <String, dynamic>{}},
@@ -152,6 +152,9 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
+              // Рекламный слот home.hero: показывается только при активной кампании,
+              // без кампаний не занимает места (обычный hero «Найдите всё, что нужно» убран).
+              const AdHeroSlot(fallback: SizedBox.shrink()),
               for (final m in modules) ..._renderModule(c, state, m, loading),
               if (state.homeHasMore || state.loadingMoreHome) ...[
                 const SizedBox(height: 14),
@@ -173,8 +176,6 @@ class _HomePageState extends State<HomePage> {
   List<Widget> _renderModule(OkiColors c, AppState state, Map<String, dynamic> m, bool loading) {
     final type = '${m['type'] ?? ''}';
     switch (type) {
-      case 'hero':
-        return _hero(c, m);
       case 'categories':
         return _categories(c, state, m, loading);
       case 'companies':
@@ -189,73 +190,6 @@ class _HomePageState extends State<HomePage> {
       default:
         return const [];
     }
-  }
-
-  List<Widget> _hero(OkiColors c, Map<String, dynamic> m) {
-    final state = context.read<AppState>();
-    final title = _cfgStr(m, 'heroTitle', state.settings.heroTitle);
-    final subtitle = _cfgStr(m, 'heroSubtitle', state.settings.heroSubtitle);
-    final showCta = _cfgBool(m, 'showCTA', true);
-    final showPaid = _cfgBool(m, 'showPaidButton', true);
-    final ctaText = _cfgStr(m, 'ctaText', 'Разместить объявление');
-    final paidText = _cfgStr(m, 'paidButtonText', 'Платные услуги');
-    return [
-      AdHeroSlot(
-        fallback: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [c.primary, c.primary.withValues(alpha: 0.72)],
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7, height: 1.15, color: c.onPrimary)),
-            if (subtitle.trim().isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(subtitle, style: TextStyle(fontSize: 13.5, height: 1.45, color: c.onPrimary.withValues(alpha: 0.88))),
-            ],
-            if (showCta || showPaid) ...[
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (showCta)
-                    FilledButton(
-                      onPressed: () => Navigator.of(context).pushNamed('/create'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: c.onPrimary,
-                        foregroundColor: c.primary,
-                        minimumSize: const Size(0, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                      ),
-                      child: Text(ctaText, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    ),
-                  if (showPaid)
-                    OutlinedButton(
-                      onPressed: () => Navigator.of(context).pushNamed('/pricing'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: c.onPrimary,
-                        side: BorderSide(color: c.onPrimary.withValues(alpha: 0.55)),
-                        minimumSize: const Size(0, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                      ),
-                      child: Text(paidText, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-      ),
-      const SizedBox(height: 24),
-    ];
   }
 
   List<Widget> _categories(OkiColors c, AppState state, Map<String, dynamic> m, bool loading) {

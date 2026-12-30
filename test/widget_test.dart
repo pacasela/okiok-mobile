@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -270,6 +271,66 @@ void main() {
     expect(find.text('Каталог'), findsOneWidget);
     expect(find.text('Электроника'), findsWidgets);
     expect(find.text('Новые объявления'), findsOneWidget);
+    // Блок hero «Найдите всё, что нужно» в приложении убран.
+    expect(find.text('Тестовый заголовок'), findsNothing);
+    expect(find.text('Найдите всё, что нужно'), findsNothing);
+  });
+
+  testWidgets('OkiApp: сплэш ждёт первичную загрузку главной', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final gate = Completer<void>();
+    final api = ApiClient(
+      baseUrl: 'https://cms.example.test/api',
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/settings')) {
+          await gate.future;
+          return _json({'site_name': 'OkiOk'});
+        }
+        if (path.endsWith('/categories')) {
+          return _json([
+            {'id': '1', 'name': 'Электроника', 'slug': 'electronics'},
+          ]);
+        }
+        if (path.endsWith('/listings/featured')) return _json([]);
+        if (path.endsWith('/listings')) {
+          return _json({
+            'listings': [
+              {'id': 'l1', 'title': 'Товар из фона', 'slug': 'tovar', 'description': 'Описание', 'price': 10},
+            ],
+            'total': 1,
+            'page': 1,
+            'totalPages': 1,
+          });
+        }
+        if (path.endsWith('/companies')) return _json([]);
+        if (path.endsWith('/home-config')) return _json({'modules': []});
+        if (path.endsWith('/services/shop-companies') || path.endsWith('/services/premium-companies')) {
+          return _json({'companies': []});
+        }
+        if (path.endsWith('/geography')) return _json({'regions': []});
+        if (path.endsWith('/modules/active')) return _json({'modules': []});
+        return http.Response('{}', 404);
+      }),
+    );
+    final state = AppState(api: api);
+    unawaited(state.init());
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(value: state, child: const OkiApp()),
+    );
+    await tester.pump();
+    // Минимальная длительность сплэша (1.8 с) прошла, но главная ещё грузится.
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Загрузка'), findsOneWidget);
+
+    gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Загрузка'), findsNothing);
+    expect(find.text('Каталог'), findsOneWidget);
+    expect(find.text('Товар из фона'), findsWidgets);
   });
 
   testWidgets('OkiApp: при недоступном API показывает ошибку и «Повторить»', (tester) async {

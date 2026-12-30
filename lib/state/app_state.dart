@@ -47,6 +47,11 @@ class AppState extends ChangeNotifier {
   Future<void> get sessionRestored => _restoreFuture ?? Future<void>.value();
 
   bool loadingHome = true;
+  /// Первая загрузка главной завершилась (успешно или с ошибкой).
+  /// Сплэш ждёт её, чтобы после исчезновения экрана загрузки не показывать
+  /// скелетоны объявлений/магазинов.
+  bool _homeLoadedOnce = false;
+  bool get homeLoadedOnce => _homeLoadedOnce;
   String? homeError;
 
   // ── Настройки интерфейса ──
@@ -469,6 +474,7 @@ class AppState extends ChangeNotifier {
       homeError = e is ApiException ? e.message : 'Не удалось загрузить данные. Проверьте подключение к интернету.';
     } finally {
       loadingHome = false;
+      _homeLoadedOnce = true;
       notifyListeners();
     }
   }
