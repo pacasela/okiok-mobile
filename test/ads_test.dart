@@ -700,6 +700,7 @@ void main() {
   testWidgets('Попап-слой: ручное закрытие шлёт событие close', (tester) async {
     final server = _AdsServer(moduleEnabled: true);
     final state = AppState(api: server.client());
+    state.ads.attachPrefs(await SharedPreferences.getInstance());
     await tester.pumpWidget(
       ChangeNotifierProvider<AppState>.value(
         value: state,
@@ -725,5 +726,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Акция'), findsNothing);
     expect(server.events.where((e) => e['type'] == 'close'), hasLength(1));
+    // Ручное закрытие запоминается для suppressAfterCloseHours.
+    final prefs = await SharedPreferences.getInstance();
+    final store =
+        jsonDecode(prefs.getString('okiok_ad_popup_freq') ?? '{}')
+            as Map<String, dynamic>;
+    final rec =
+        store['88888888-8888-4888-8888-888888888888'] as Map<String, dynamic>;
+    expect(rec['lastClosedAt'], isA<int>());
   });
 }

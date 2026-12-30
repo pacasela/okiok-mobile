@@ -1094,7 +1094,10 @@ class _AdPopupLayerState extends State<AdPopupLayer>
     setState(() => _active = popup);
     final seconds = popup.visibleSeconds < 1 ? 1 : popup.visibleSeconds;
     _closeTimer = Timer(Duration(seconds: seconds), () {
-      if (mounted) _hide(notifyServer: false, markClosed: true);
+      // Автозакрытие по таймеру не считается «закрытием пользователем»
+      // (как и в вебе, suppressAfterCloseHours применяется только к ручному
+      // закрытию и клику по кнопке).
+      if (mounted) _hide(notifyServer: false);
     });
   }
 
@@ -1150,7 +1153,7 @@ class _AdPopupLayerState extends State<AdPopupLayer>
     if (popup == null) return const SizedBox.shrink();
     return _AdPopupCard(
       popup: popup,
-      onClose: () => _hide(notifyServer: true),
+      onClose: () => _hide(notifyServer: true, markClosed: true),
       onCta: () => _onCta(popup),
     );
   }
