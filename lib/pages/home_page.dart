@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../data/models.dart';
+import '../state/ads_state.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
+import '../widgets/ads.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/category_grid.dart';
 import '../widgets/common.dart';
@@ -198,7 +200,8 @@ class _HomePageState extends State<HomePage> {
     final ctaText = _cfgStr(m, 'ctaText', 'Разместить объявление');
     final paidText = _cfgStr(m, 'paidButtonText', 'Платные услуги');
     return [
-      Container(
+      AdHeroSlot(
+        fallback: Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(24),
@@ -250,6 +253,7 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
       ),
+      ),
       const SizedBox(height: 24),
     ];
   }
@@ -271,6 +275,30 @@ class _HomePageState extends State<HomePage> {
       else
         CategoryGrid(categories: state.rootCategories, limit: limit),
       const SizedBox(height: 24),
+      const AdAfterCategoriesSlot(),
+    ];
+  }
+
+  /// Порядок магазинов с учётом рекламы (`ads/shops/promoted`): продвигаемые
+  /// магазины идут первыми по priority, остальные сохраняют исходный порядок.
+  List<Company> _decoratePromoted(AdsController ads, List<Company> base) {
+    final indexed = base.asMap().entries.map((e) {
+      final promo = ads.promotionFor(companyId: e.value.id, ownerUserId: e.value.userId);
+      return (index: e.key, company: e.value, promo: promo);
+    }).toList();
+    if (indexed.any((x) => x.promo != null)) {
+      indexed.sort((a, b) {
+        if ((a.promo != null) != (b.promo != null)) return a.promo != null ? -1 : 1;
+        if (a.promo != null && b.promo != null) {
+          final byPriority = b.promo!.priority.compareTo(a.promo!.priority);
+          if (byPriority != 0) return byPriority;
+        }
+        return a.index.compareTo(b.index);
+      });
+    }
+    return [
+      for (final x in indexed)
+        if (x.promo != null) x.company.copyWith(isPromoted: true) else x.company,
     ];
   }
 
@@ -285,13 +313,20 @@ class _HomePageState extends State<HomePage> {
         onAction: () => Navigator.of(context).pushNamed('/stores'),
       ),
       const SizedBox(height: 13),
-      _ShopsCarousel(companies: shops),
+      ListenableBuilder(
+        listenable: state.ads,
+        builder: (context, _) => _ShopsCarousel(companies: _decoratePromoted(state.ads, shops)),
+      ),
       const SizedBox(height: 24),
     ];
   }
 
   List<Widget> _premium(OkiColors c, AppState state, Map<String, dynamic> m) {
-    final premium = state.premiumCompanies;
+    final premium = state.premiumCompanies
+        .map((x) => state.ads.promotionFor(companyId: x.id, ownerUserId: x.userId) != null
+            ? x.copyWith(isPromoted: true)
+            : x)
+        .toList();
     if (premium.isEmpty) return const [];
     final title = _cfgStr(m, 'sectionTitle', 'Премиум-магазины');
     return [

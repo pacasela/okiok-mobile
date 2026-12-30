@@ -11,6 +11,7 @@ import 'data/models.dart';
 import 'core/push.dart';
 import 'core/rustore_review.dart';
 import 'core/rustore_update.dart';
+import 'widgets/ads.dart';
 import 'widgets/common.dart';
 import 'pages/admin/admin_page.dart';
 import 'pages/auth_page.dart';
@@ -55,6 +56,9 @@ class _OkiAppState extends State<OkiApp> {
   Timer? _splashTimer;
   bool _splashDone = false;
 
+  // Наблюдатель навигации для условий показа рекламных попапов.
+  AdRouteObserver? _adRouteObserver;
+
   // RuStore In-app Updates
   bool _updateCheckStarted = false;
   bool _updateDialogOpen = false;
@@ -79,6 +83,12 @@ class _OkiAppState extends State<OkiApp> {
     // RuStore Review: инициализация плагина; сам показ — после полезных
     // действий пользователя (см. RuStoreReview.recordAction).
     unawaited(RuStoreReview.init());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _adRouteObserver ??= AdRouteObserver(context.read<AppState>().ads);
   }
 
   @override
@@ -310,6 +320,7 @@ class _OkiAppState extends State<OkiApp> {
       theme: buildOkiTheme(state.theme),
       themeMode: ThemeMode.light,
       initialRoute: '/',
+      navigatorObservers: [if (_adRouteObserver != null) _adRouteObserver!],
       onGenerateRoute: (settings) => _buildRoute(settings),
       onUnknownRoute: (settings) => MaterialPageRoute<void>(
         settings: settings,
@@ -335,7 +346,17 @@ class _OkiAppState extends State<OkiApp> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              child ?? const SizedBox.shrink(),
+              NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  final metrics = notification.metrics;
+                  if (metrics.axis == Axis.vertical && metrics.maxScrollExtent > 0) {
+                    final pct = ((metrics.pixels / metrics.maxScrollExtent) * 100).clamp(0, 100).round();
+                    context.read<AppState>().ads.setScrollPercent(pct);
+                  }
+                  return false;
+                },
+                child: child ?? const SizedBox.shrink(),
+              ),
               Positioned.fill(
                 child: AbsorbPointer(
                   absorbing: showSplash,
@@ -348,6 +369,11 @@ class _OkiAppState extends State<OkiApp> {
                         : const SizedBox.shrink(key: ValueKey('oki-splash-gone')),
                   ),
                 ),
+              ),
+              // Глобальный слой рекламных попапов (модуль ads) — только после
+              // сплэша и инициализации, по условиям и частоте из админки.
+              Positioned.fill(
+                child: AdPopupLayer(enabled: !showSplash),
               ),
             ],
           ),

@@ -7,6 +7,7 @@ import '../data/api_client.dart';
 import '../data/models.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
+import '../widgets/ads.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/header.dart';
@@ -328,6 +329,10 @@ class _SearchPageState extends State<SearchPage> {
                   label: const Text('Сбросить', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                 ),
               ],
+            ),
+            AdBannerBlock(
+              slotId: category != null ? 'category_page' : 'search_results',
+              margin: const EdgeInsets.only(top: 12, bottom: 2),
             ),
             const SizedBox(height: 14),
             if (_filters.hasAny || _filters.categorySlug.isNotEmpty) ...[

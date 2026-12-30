@@ -122,6 +122,23 @@ class ShopStoreCard extends StatelessWidget {
                                   ],
                                 ),
                               ),
+                            if (company.isPromoted)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: c.warningBg,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: c.warning.withValues(alpha: 0.4)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.campaign_rounded, size: 12, color: c.warning),
+                                    const SizedBox(width: 3),
+                                    Text('Реклама', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: c.warning, height: 1)),
+                                  ],
+                                ),
+                              ),
                           ],
                         ),
                       ),

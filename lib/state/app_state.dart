@@ -11,6 +11,7 @@ import '../core/rustore_review.dart';
 import '../data/api_client.dart';
 import '../data/models.dart';
 import '../theme/tokens.dart';
+import 'ads_state.dart';
 
 /// Результат покупки платной услуги (`ok=false` — показываем как ошибку).
 class BuyServiceResult {
@@ -26,6 +27,8 @@ class AppState extends ChangeNotifier {
   AppState({ApiClient? api}) : api = api ?? ApiClient();
 
   final ApiClient api;
+  /// Рекламный модуль `ads`: активность, слоты, попапы, продвигаемые магазины.
+  late final AdsController ads = AdsController(api);
   SharedPreferences? _prefs;
 
   bool _initialized = false;
@@ -313,6 +316,8 @@ class AppState extends ChangeNotifier {
     _tabMotion = OkiTabMotionVariantX.fromId(_prefs!.getString('okiok_tab_motion'));
     _likeMotion = OkiLikeMotionVariantX.fromId(_prefs!.getString('okiok_like_motion'));
     _city = _prefs!.getString('board_city') ?? '';
+    ads.attachPrefs(_prefs!);
+    ads.updateRegion(_city);
     token = _prefs!.getString('board_token');
     api.token = token;
     // Пока профиль не восстановлен, не показываем избранное с чужого/старого
@@ -322,6 +327,7 @@ class AppState extends ChangeNotifier {
     _initialized = true;
     if (!_initCompleter.isCompleted) _initCompleter.complete();
     notifyListeners();
+    unawaited(ads.checkModule());
     if (token != null) {
       _restoreFuture = _restoreSession();
       unawaited(_restoreFuture);
@@ -375,6 +381,9 @@ class AppState extends ChangeNotifier {
     loadingHome = true;
     homeError = null;
     notifyListeners();
+    // Обновление главной — удобный момент перепроверить, включён ли модуль
+    // рекламы на сервере (модуль могли включить/выключить в админке).
+    unawaited(ads.checkModule(force: true));
     try {
       Future<Map<String, dynamic>> homePage() async {
         try {
@@ -583,6 +592,7 @@ class AppState extends ChangeNotifier {
     if (value.trim().isEmpty || _city == value) return;
     _city = value.trim();
     _prefs?.setString('board_city', _city);
+    ads.updateRegion(_city);
     notifyListeners();
   }
 

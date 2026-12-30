@@ -11,6 +11,7 @@ import '../data/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/ads.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/listing_card.dart';
@@ -445,6 +446,7 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
                   _priceActionsCard(l, isOwner: isOwner, isFav: isFav, isCompany: isCompany),
                   const SizedBox(height: 16),
                   _sellerCard(l, isCompany: isCompany),
+                  AdBannerBlock(slotId: 'listing_page', margin: const EdgeInsets.only(top: 16)),
                   const SizedBox(height: 16),
                   _safetyCard(),
                 ],
@@ -472,6 +474,7 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
         _specsCard(l, isCompany: isCompany),
         const SizedBox(height: 14),
         _sellerCard(l, isCompany: isCompany),
+        AdBannerBlock(slotId: 'listing_page', margin: const EdgeInsets.only(top: 14)),
         const SizedBox(height: 14),
         _locationCard(l),
         if ((l.companyId ?? '').isNotEmpty) ...[

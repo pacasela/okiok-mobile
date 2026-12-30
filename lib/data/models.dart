@@ -411,6 +411,7 @@ class Company {
     bool? canManageProducts,
     bool? canManageStories,
     bool? canRespondReviews,
+    bool? isPromoted,
   }) =>
       Company(
         id: id,
@@ -436,7 +437,7 @@ class Company {
         userId: userId ?? this.userId,
         isVipMagazine: isVipMagazine,
         isRecommended: isRecommended,
-        isPromoted: isPromoted,
+        isPromoted: isPromoted ?? this.isPromoted,
         isOwner: isOwner ?? this.isOwner,
         canManageListings: canManageListings ?? this.canManageListings,
         canManageProducts: canManageProducts ?? this.canManageProducts,

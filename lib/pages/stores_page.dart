@@ -101,7 +101,13 @@ class _StoresPageState extends State<StoresPage> {
   Widget build(BuildContext context) {
     final c = context.oki;
     final state = context.watch<AppState>();
-    final companies = state.companies;
+    // Рекламный модуль ads: продвигаемые магазины получают бейдж «Реклама»
+    // и учитываются в весе витрины (`_weight`).
+    final companies = state.companies
+        .map((x) => state.ads.promotionFor(companyId: x.id, ownerUserId: x.userId) != null
+            ? x.copyWith(isPromoted: true)
+            : x)
+        .toList();
     final filtered = _apply(companies);
     final totalCount = companies.length;
     final verifiedCount = companies.where((x) => x.isVerified).length;

@@ -175,6 +175,76 @@ class ApiClient {
 
   Future<List<Map<String, dynamic>>> fetchCategories() async => asList(await send('GET', '/categories'));
 
+  // ─────────────────────────── Модули и реклама (modules/ads) ───────────────────────────
+
+  /// `GET /modules/active` — реально включённые runtime-модули.
+  Future<List<Map<String, dynamic>>> fetchActiveModules() async {
+    final json = asMap(await send('GET', '/modules/active'));
+    if (json['modules'] is List) return asList(json['modules']);
+    return const [];
+  }
+
+  /// `GET /ads/active?slot=&device=&region=` — активные кампании слота.
+  /// Возвращает `null`, если ответ не похож на контракт модуля рекламы
+  /// (например, stub-заглушка выключенного модуля).
+  Future<Map<String, dynamic>?> fetchAdsActive({
+    required String slot,
+    String device = 'mobile',
+    String region = '',
+  }) async {
+    final json = await send('GET', '/ads/active', query: {
+      'slot': slot,
+      'device': device,
+      if (region.trim().isNotEmpty) 'region': region.trim(),
+    });
+    if (json is! Map || json['campaigns'] is! List || !json.containsKey('slot')) return null;
+    return asMap(json);
+  }
+
+  /// `GET /ads/popups?device=&region=` — активные всплывающие уведомления.
+  Future<List<Map<String, dynamic>>?> fetchAdsPopups({
+    String device = 'mobile',
+    String region = '',
+  }) async {
+    final json = await send('GET', '/ads/popups', query: {
+      'device': device,
+      if (region.trim().isNotEmpty) 'region': region.trim(),
+    });
+    if (json is! Map || json['popups'] is! List) return null;
+    return asList(json['popups']);
+  }
+
+  /// `GET /ads/shops/promoted` — продвигаемые магазины.
+  Future<List<Map<String, dynamic>>?> fetchAdsPromotedShops() async {
+    final json = await send('GET', '/ads/shops/promoted');
+    if (json is! Map || (json['promotions'] is! List && json['shops'] is! List && json['items'] is! List)) {
+      return null;
+    }
+    final raw = json['promotions'] ?? json['shops'] ?? json['items'];
+    return asList(raw);
+  }
+
+  /// `POST /ads/events` — показ/клик/закрытие рекламы.
+  Future<void> sendAdEvent({
+    required String eventId,
+    required String type,
+    String? campaignId,
+    String? popupId,
+    String? slotId,
+    String deviceType = 'mobile',
+    String? sessionId,
+  }) async {
+    await send('POST', '/ads/events', body: {
+      'eventId': eventId,
+      'type': type,
+      if (campaignId != null && campaignId.isNotEmpty) 'campaignId': campaignId,
+      if (popupId != null && popupId.isNotEmpty) 'popupId': popupId,
+      if (slotId != null && slotId.isNotEmpty) 'slotId': slotId,
+      'deviceType': deviceType,
+      if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+    });
+  }
+
   /// `GET /seo-landings/:slug` — публичная SEO-посадочная (`/l/:slug`).
   Future<Map<String, dynamic>?> fetchSeoLanding(String slug) async {
     try {
