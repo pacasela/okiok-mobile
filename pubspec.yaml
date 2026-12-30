@@ -1,4 +1,4 @@
-﻿name: okiok_mobile
+name: okiok_mobile
 description: "OkiOk — доска объявлений. Мобильный клиент OkiOk (Flutter, RuStore)."
 publish_to: 'none'
 version: 1.0.3+4
