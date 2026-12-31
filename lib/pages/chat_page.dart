@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' as io;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -70,6 +71,7 @@ class _ChatPageState extends State<ChatPage> {
   _PickedFile? _attachment;
   String? _firstUnreadId;
   String? _editingId;
+  final Set<String> _animatedMessageIds = <String>{};
   bool _savingEdit = false;
   bool _emojiOpen = false;
   bool _recording = false;
@@ -211,11 +213,28 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  /// Плавное появление нового сообщения (только один раз для каждого id).
+  Widget _animatedMessage(String id, Widget child) {
+    if (!_animatedMessageIds.add(id)) return child;
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('msg-anim-$id'),
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(offset: Offset(0, (1 - t) * 10), child: child),
+      ),
+      child: child,
+    );
+  }
+
   Future<void> _send() async {
     final text = _ctrl.text.trim();
     final attachment = _attachment;
     if ((text.isEmpty && attachment == null) || _sending) return;
     final state = context.read<AppState>();
+    HapticFeedback.selectionClick();
     setState(() => _sending = true);
     try {
       await state.sendMessage(
@@ -568,19 +587,22 @@ class _ChatPageState extends State<ChatPage> {
                           if (_editingId == m.id)
                             _editBubble(c)
                           else
-                            _Bubble(
-                              msg: m,
-                              title: title,
-                              onImagesTap: _openImages,
-                              onDocumentTap: _openDocument,
-                              onEdit: m.isMine && !m.isAi && m.text.isNotEmpty
-                                  ? () => setState(() {
-                                        _editingId = m.id;
-                                        _editCtrl.text = m.text;
-                                      })
-                                  : null,
-                              onDelete: m.isMine ? () => _deleteMessage(m.id) : null,
-                              onReport: !m.isMine && !m.isAi ? () => _reportMessage(m) : null,
+                            _animatedMessage(
+                              m.id,
+                              _Bubble(
+                                msg: m,
+                                title: title,
+                                onImagesTap: _openImages,
+                                onDocumentTap: _openDocument,
+                                onEdit: m.isMine && !m.isAi && m.text.isNotEmpty
+                                    ? () => setState(() {
+                                          _editingId = m.id;
+                                          _editCtrl.text = m.text;
+                                        })
+                                    : null,
+                                onDelete: m.isMine ? () => _deleteMessage(m.id) : null,
+                                onReport: !m.isMine && !m.isAi ? () => _reportMessage(m) : null,
+                              ),
                             ),
                         ],
                     ],

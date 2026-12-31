@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 
+import '../core/api_cache.dart';
 import '../core/app_config.dart';
 
 class ApiException implements Exception {
@@ -60,6 +61,9 @@ class ApiClient {
       );
     }
     final uri = _uri(path, query);
+    final cacheKey = method == 'GET' && _isCacheablePath(path)
+        ? '${apiCacheNamespace(token)}:$uri'
+        : null;
     try {
       late http.Response res;
       final encoded = body == null ? null : jsonEncode(body);
@@ -82,18 +86,51 @@ class ApiClient {
         default:
           throw ApiException('Неподдерживаемый метод $method');
       }
-      return await _decode(res);
-    } on ApiException {
+      final decoded = await _decode(res);
+      if (cacheKey != null) unawaited(ApiCache.write(cacheKey, decoded));
+      return decoded;
+    } on ApiException catch (e) {
+      if (cacheKey != null && (e.statusCode == null || e.statusCode! >= 500)) {
+        final cached = await ApiCache.read(cacheKey);
+        if (cached != null) return cached;
+      }
       rethrow;
     } on TimeoutException {
+      final cached = cacheKey == null ? null : await ApiCache.read(cacheKey);
+      if (cached != null) return cached;
       throw ApiException('Сервер не отвечает. Проверьте подключение к интернету.');
     } on SocketException {
+      final cached = cacheKey == null ? null : await ApiCache.read(cacheKey);
+      if (cached != null) return cached;
       throw ApiException('Нет подключения к интернету.');
     } on http.ClientException catch (e) {
+      final cached = cacheKey == null ? null : await ApiCache.read(cacheKey);
+      if (cached != null) return cached;
       throw ApiException('Ошибка сети: ${e.message}');
     } on FormatException {
+      final cached = cacheKey == null ? null : await ApiCache.read(cacheKey);
+      if (cached != null) return cached;
       throw ApiException('Некорректный ответ сервера.');
     }
+  }
+
+  /// Кэшируем только публичные «витринные» GET-запросы: их можно показать
+  /// без сети, а приватные разделы (чаты, профиль, уведомления) — нельзя.
+  static bool _isCacheablePath(String path) {
+    const exact = {
+      '/settings',
+      '/categories',
+      '/home-config',
+      '/geography',
+      '/modules/active',
+      '/listings',
+      '/listings/featured',
+      '/services/shop-companies',
+      '/services/premium-companies',
+      '/ads/active',
+    };
+    if (exact.contains(path)) return true;
+    return path.startsWith('/seo-landings/') && !path.contains('/admin/');
   }
 
   /// Крупные JSON-ответы (например, дерево категорий ~400 КБ) декодируем в

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -62,7 +63,20 @@ class ListingCard extends StatelessWidget {
                     children: [
                       ColoredBox(
                         color: c.container,
-                        child: OkiImage(url: listing.images.isNotEmpty ? listing.images.first : null, icon: Icons.image_not_supported_outlined, iconSize: 28),
+                        child: listing.images.isNotEmpty
+                            ? Hero(
+                                tag: 'listing-photo-${listing.id}',
+                                child: OkiImage(
+                                  url: listing.images.first,
+                                  icon: Icons.image_not_supported_outlined,
+                                  iconSize: 28,
+                                ),
+                              )
+                            : OkiImage(
+                                url: null,
+                                icon: Icons.image_not_supported_outlined,
+                                iconSize: 28,
+                              ),
                       ),
                       if (badges.isNotEmpty)
                         Positioned(
@@ -289,6 +303,7 @@ class ListingCard extends StatelessWidget {
       Navigator.of(context).pushNamed('/signin');
       return;
     }
+    HapticFeedback.selectionClick();
     state.toggleFavorite(listing.id);
   }
 }

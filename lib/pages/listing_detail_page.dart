@@ -192,6 +192,7 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
       return;
     }
     final was = state.isFavorite(l.id);
+    HapticFeedback.selectionClick();
     await state.toggleFavorite(l.id);
     if (!mounted) return;
     showOkiToast(context, was ? 'Удалено из избранного' : 'Добавлено в избранное');
@@ -523,11 +524,23 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
                     controller: _pageController,
                     itemCount: count,
                     onPageChanged: (i) => setState(() => _imageIndex = i),
-                    itemBuilder: (context, i) => GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _openGallery(images, i),
-                      child: OkiImage(url: images[i], icon: Icons.image_outlined, iconSize: 42, fallbackColor: c.container),
-                    ),
+                    itemBuilder: (context, i) {
+                      final photo = OkiImage(
+                        url: images[i],
+                        icon: Icons.image_outlined,
+                        iconSize: 42,
+                        fallbackColor: c.container,
+                      );
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _openGallery(images, i),
+                        // Hero только для главного фото: из карточки в списке
+                        // картинка плавно перелетает в галерею объявления.
+                        child: i == 0
+                            ? Hero(tag: 'listing-photo-${l.id}', child: photo)
+                            : photo,
+                      );
+                    },
                   ),
                 if (badges.isNotEmpty)
                   Positioned(

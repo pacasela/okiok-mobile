@@ -43,15 +43,15 @@ Future<String> uploadPickedFile({
 Future<List<XFile>> pickGalleryImages({int? limit}) async {
   final picker = ImagePicker();
   return picker.pickMultiImage(
-    maxWidth: 1920,
-    maxHeight: 1920,
-    imageQuality: 88,
+    maxWidth: 1600,
+    maxHeight: 1600,
+    imageQuality: 82,
     limit: limit != null && limit > 1 ? limit : null,
   );
 }
 
 /// Выбор одного изображения с устройства.
-Future<XFile?> pickGalleryImage({double maxWidth = 1920, double maxHeight = 1920, int imageQuality = 88}) {
+Future<XFile?> pickGalleryImage({double maxWidth = 1600, double maxHeight = 1600, int imageQuality = 82}) {
   return ImagePicker().pickImage(
     source: ImageSource.gallery,
     maxWidth: maxWidth,
