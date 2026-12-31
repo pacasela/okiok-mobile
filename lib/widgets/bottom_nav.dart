@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -27,10 +28,12 @@ class OkiBottomNav extends StatelessWidget {
     void go(String path) {
       final nav = Navigator.of(context);
       if (path == '/') {
+        HapticFeedback.selectionClick();
         nav.popUntil((r) => r.isFirst);
         return;
       }
       if (activePath == path) return;
+      HapticFeedback.selectionClick();
       nav.pushNamedAndRemoveUntil(path, (r) => r.isFirst);
     }
 

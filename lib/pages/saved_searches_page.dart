@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -72,9 +73,9 @@ class _SavedSearchesPageState extends State<SavedSearchesPage> {
     }
   }
 
-  Future<void> _delete(Map<String, dynamic> item) async {
+  Future<bool> _confirmDelete(Map<String, dynamic> item) async {
     final id = (item['id'] ?? '').toString();
-    if (id.isEmpty) return;
+    if (id.isEmpty) return false;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -86,16 +87,26 @@ class _SavedSearchesPageState extends State<SavedSearchesPage> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted) return false;
     try {
       await context.read<AppState>().api.deleteSavedSearch(id);
-      if (!mounted) return;
-      setState(() => _items = _items.where((x) => (x['id'] ?? '').toString() != id).toList());
-      showOkiToast(context, 'Подписка удалена');
+      return true;
     } catch (e) {
-      if (!mounted) return;
-      showOkiToast(context, errorMessage(e), error: true);
+      if (mounted) showOkiToast(context, errorMessage(e), error: true);
+      return false;
     }
+  }
+
+  void _removeLocal(String id) {
+    if (!mounted) return;
+    HapticFeedback.mediumImpact();
+    setState(() => _items = _items.where((x) => (x['id'] ?? '').toString() != id).toList());
+    showOkiToast(context, 'Подписка удалена');
+  }
+
+  Future<void> _delete(Map<String, dynamic> item) async {
+    final id = (item['id'] ?? '').toString();
+    if (await _confirmDelete(item)) _removeLocal(id);
   }
 
   void _open(Map<String, dynamic> item) {
@@ -188,52 +199,77 @@ class _SavedSearchesPageState extends State<SavedSearchesPage> {
             )
           else
             for (final item in _items) ...[
-              OkiCard(
-                padding: const EdgeInsets.all(14),
-                radius: 16,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => _open(item),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              (item['title'] ?? '').toString().isEmpty ? 'Поиск' : item['title'].toString(),
-                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: c.text),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              _summary(item, state),
-                              style: TextStyle(fontSize: 12.5, height: 1.4, color: c.muted),
-                            ),
-                          ],
+              Dismissible(
+                key: ValueKey('saved-search-${item['id']}'),
+                direction: DismissDirection.endToStart,
+                confirmDismiss: (_) => _confirmDelete(item),
+                onDismissed: (_) => _removeLocal((item['id'] ?? '').toString()),
+                background: Container(
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.only(right: 20),
+                  decoration: BoxDecoration(
+                    color: c.error,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Удалить',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c.onPrimary),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(Icons.delete_outline_rounded, size: 20, color: c.onPrimary),
+                    ],
+                  ),
+                ),
+                child: OkiCard(
+                  padding: const EdgeInsets.all(14),
+                  radius: 16,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => _open(item),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                (item['title'] ?? '').toString().isEmpty ? 'Поиск' : item['title'].toString(),
+                                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: c.text),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _summary(item, state),
+                                style: TextStyle(fontSize: 12.5, height: 1.4, color: c.muted),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Text('Уведомления', style: TextStyle(fontSize: 12.5, color: c.muted)),
-                        const SizedBox(width: 4),
-                        Switch.adaptive(
-                          value: item['notify'] == true,
-                          onChanged: (v) => _toggle(item, v),
-                          activeTrackColor: c.primary,
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          onPressed: () => _delete(item),
-                          tooltip: 'Удалить подписку',
-                          icon: Icon(Icons.delete_outline_rounded, size: 20, color: c.error),
-                        ),
-                      ],
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Text('Уведомления', style: TextStyle(fontSize: 12.5, color: c.muted)),
+                          const SizedBox(width: 4),
+                          Switch.adaptive(
+                            value: item['notify'] == true,
+                            onChanged: (v) => _toggle(item, v),
+                            activeTrackColor: c.primary,
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            onPressed: () => _delete(item),
+                            tooltip: 'Удалить подписку',
+                            icon: Icon(Icons.delete_outline_rounded, size: 20, color: c.error),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 10),

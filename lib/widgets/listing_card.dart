@@ -222,10 +222,15 @@ class ListingCard extends StatelessWidget {
                   child: SizedBox(
                     width: 29,
                     height: 29,
-                    child: Icon(
-                      isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                      size: 18,
-                      color: isFav ? c.primary : c.text,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
+                      child: Icon(
+                        isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        key: ValueKey<bool>(isFav),
+                        size: 18,
+                        color: isFav ? c.primary : c.text,
+                      ),
                     ),
                   ),
                 ),
