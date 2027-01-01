@@ -147,8 +147,11 @@ class _ChatPageState extends State<ChatPage> {
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
+      // Список сообщений перевёрнут (reverse: true): низ ленты — offset 0.
+      final target = _scroll.position.minScrollExtent;
+      if ((_scroll.position.pixels - target).abs() < 1) return;
       _scroll.animateTo(
-        _scroll.position.maxScrollExtent,
+        target,
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOut,
       );
@@ -558,55 +561,71 @@ class _ChatPageState extends State<ChatPage> {
                       Skeleton(height: 42, width: 240, radius: 16),
                     ],
                   )
-                : ListView(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
-                    children: [
-                      if (_safetyVisible && !widget.isSupport) ...[
-                        _SafetyNotice(onClose: () => setState(() => _safetyVisible = false)),
-                        const SizedBox(height: 12),
-                      ],
-                      if (messages.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 30),
-                          child: Center(
-                            child: Text(
-                              widget.isSupport
-                                  ? (widget.showQuickReplies
-                                      ? 'Опишите вашу проблему — мы ответим в ближайшее время.'
-                                      : 'Сообщений в обращении пока нет')
-                                  : 'Начните диалог',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 13.5, color: c.muted),
-                            ),
-                          ),
-                        )
-                      else
-                        for (final m in messages) ...[
-                          if (m.id == _firstUnreadId) _unreadDivider(c),
-                          if (_editingId == m.id)
-                            _editBubble(c)
-                          else
-                            _animatedMessage(
-                              m.id,
-                              _Bubble(
-                                msg: m,
-                                title: title,
-                                onImagesTap: _openImages,
-                                onDocumentTap: _openDocument,
-                                onEdit: m.isMine && !m.isAi && m.text.isNotEmpty
-                                    ? () => setState(() {
-                                          _editingId = m.id;
-                                          _editCtrl.text = m.text;
-                                        })
-                                    : null,
-                                onDelete: m.isMine ? () => _deleteMessage(m.id) : null,
-                                onReport: !m.isMine && !m.isAi ? () => _reportMessage(m) : null,
+                : messages.isEmpty
+                    ? ListView(
+                        controller: _scroll,
+                        reverse: true,
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 30),
+                            child: Center(
+                              child: Text(
+                                widget.isSupport
+                                    ? (widget.showQuickReplies
+                                        ? 'Опишите вашу проблему — мы ответим в ближайшее время.'
+                                        : 'Сообщений в обращении пока нет')
+                                    : 'Начните диалог',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 13.5, color: c.muted),
                               ),
                             ),
+                          ),
+                          if (_safetyVisible && !widget.isSupport) ...[
+                            const SizedBox(height: 12),
+                            _SafetyNotice(onClose: () => setState(() => _safetyVisible = false)),
+                          ],
                         ],
-                    ],
-                  ),
+                      )
+                    : ListView.builder(
+                        controller: _scroll,
+                        reverse: true,
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
+                        itemCount: messages.length + ((_safetyVisible && !widget.isSupport) ? 1 : 0),
+                        itemBuilder: (context, index) {
+                          if (index >= messages.length) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: _SafetyNotice(onClose: () => setState(() => _safetyVisible = false)),
+                            );
+                          }
+                          final m = messages[messages.length - 1 - index];
+                          final bubble = _editingId == m.id
+                              ? _editBubble(c)
+                              : _animatedMessage(
+                                  m.id,
+                                  _Bubble(
+                                    msg: m,
+                                    title: title,
+                                    onImagesTap: _openImages,
+                                    onDocumentTap: _openDocument,
+                                    onEdit: m.isMine && !m.isAi && m.text.isNotEmpty
+                                        ? () => setState(() {
+                                              _editingId = m.id;
+                                              _editCtrl.text = m.text;
+                                            })
+                                        : null,
+                                    onDelete: m.isMine ? () => _deleteMessage(m.id) : null,
+                                    onReport: !m.isMine && !m.isAi ? () => _reportMessage(m) : null,
+                                  ),
+                                );
+                          if (m.id != _firstUnreadId) return bubble;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [_unreadDivider(c), bubble],
+                          );
+                        },
+                      ),
           ),
           if (widget.showQuickReplies) _quickBar(c, state, conv),
         ],

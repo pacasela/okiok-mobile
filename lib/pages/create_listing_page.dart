@@ -135,6 +135,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
   Map<String, String>? _pendingAttrs;
   Map<String, String>? _pendingAttrDisplay;
   bool _draftReady = false;
+  bool _allowPop = false;
   Timer? _draftTimer;
 
   bool get _isEdit => widget.editId != null;
@@ -714,7 +715,10 @@ class _CreateListingPageState extends State<CreateListingPage> {
       } catch (_) {}
       _draftTimer?.cancel();
       if (!mounted) return;
-      setState(() => _saving = false);
+      setState(() {
+        _saving = false;
+        _allowPop = true;
+      });
       if (asDraft) {
         showOkiToast(context, 'Сохранено в черновики');
         Navigator.of(context).pushReplacementNamed('/dashboard/listings?status=draft');
@@ -907,6 +911,37 @@ class _CreateListingPageState extends State<CreateListingPage> {
 
   // ─────────────────────────────── UI ───────────────────────────────
 
+  bool get _hasDraftContent =>
+      _categoryChain.isNotEmpty ||
+      _images.isNotEmpty ||
+      _title.text.trim().isNotEmpty ||
+      _description.text.trim().isNotEmpty ||
+      _price.text.trim().isNotEmpty ||
+      _videoUrl.text.trim().isNotEmpty;
+
+  void _finishPop() {
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  /// Системная кнопка «Назад»: новое объявление не теряем — сохраняем
+  /// черновик перед выходом. Редактирование существующего закрываем сразу.
+  Future<void> _handleBack() async {
+    if (_allowPop || _saving) return;
+    if (_isEdit || !_hasDraftContent) {
+      _finishPop();
+      return;
+    }
+    _draftTimer?.cancel();
+    await _saveDraftRemote();
+    if (!mounted) return;
+    showOkiToast(context, 'Черновик сохранён');
+    _finishPop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -920,7 +955,12 @@ class _CreateListingPageState extends State<CreateListingPage> {
     final c = context.oki;
     final step = _steps[_step];
 
-    return AppShell(
+    return PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) unawaited(_handleBack());
+      },
+      child: AppShell(
       activePath: '/create',
       child: ListView(
         padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 14, OkiMetrics.pagePadding, 28),
@@ -1012,6 +1052,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
