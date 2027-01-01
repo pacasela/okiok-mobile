@@ -185,6 +185,186 @@ class OkiBottomNav extends StatelessWidget {
   }
 }
 
+/// Боковая навигация для планшетов и широких экранов (>= 900 px):
+/// те же разделы, что и в нижнем меню, но вертикально.
+class OkiNavRail extends StatelessWidget {
+  const OkiNavRail({super.key, required this.activePath});
+
+  final String activePath;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    final unread = context.select<AppState, int>((s) => s.unreadMessagesCount);
+
+    bool isActive(String path) {
+      if (path == '/') return activePath == '/';
+      if (path == '/dashboard') return activePath == '/dashboard' || activePath == '/wallet';
+      return activePath == path || activePath.startsWith('$path/');
+    }
+
+    void go(String path) {
+      final nav = Navigator.of(context);
+      if (path == '/') {
+        HapticFeedback.selectionClick();
+        nav.popUntil((r) => r.isFirst);
+        return;
+      }
+      if (activePath == path) return;
+      HapticFeedback.selectionClick();
+      nav.pushNamedAndRemoveUntil(path, (r) => r.isFirst);
+    }
+
+    Widget item({
+      required String label,
+      required IconData icon,
+      IconData? activeIcon,
+      required bool active,
+      required VoidCallback onTap,
+      int badge = 0,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: SizedBox(
+            width: 68,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: 52,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: active ? c.primaryContainer : Colors.transparent,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        active ? (activeIcon ?? icon) : icon,
+                        size: 22,
+                        color: active ? c.onContainer : c.muted,
+                      ),
+                    ),
+                    if (badge > 0)
+                      Positioned(
+                        top: -2,
+                        right: -4,
+                        child: Container(
+                          constraints: const BoxConstraints(minWidth: 16),
+                          height: 16,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: c.primary, borderRadius: BorderRadius.circular(8)),
+                          child: Text(
+                            badge > 99 ? '99+' : '$badge',
+                            style: TextStyle(fontSize: 9, height: 1, fontWeight: FontWeight.w700, color: c.onPrimary),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1.15,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: active ? c.text : c.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: c.surface,
+      child: Container(
+        width: 88,
+        decoration: BoxDecoration(
+          border: Border(right: BorderSide(color: c.outline.withValues(alpha: 0.6))),
+        ),
+        child: SafeArea(
+          right: false,
+          child: Column(
+            children: [
+              const SizedBox(height: 14),
+              item(
+                label: 'Главная',
+                icon: Icons.home_outlined,
+                activeIcon: Icons.home_rounded,
+                active: isActive('/'),
+                onTap: () => go('/'),
+              ),
+              item(
+                label: 'Шопсы',
+                icon: Icons.play_circle_outline_rounded,
+                activeIcon: Icons.play_circle_fill_rounded,
+                active: isActive('/shops'),
+                onTap: () => go('/shops'),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    showCreateTypeSheet(context);
+                  },
+                  borderRadius: BorderRadius.circular(18),
+                  child: SizedBox(
+                    width: 68,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 34,
+                          decoration: BoxDecoration(color: c.primary, borderRadius: BorderRadius.circular(13)),
+                          alignment: Alignment.center,
+                          child: Icon(Icons.add_rounded, size: 24, color: c.onPrimary),
+                        ),
+                        const SizedBox(height: 4),
+                        Text('Подать', style: TextStyle(fontSize: 10, height: 1.15, color: c.muted)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              item(
+                label: 'Сообщения',
+                icon: Icons.chat_bubble_outline_rounded,
+                activeIcon: Icons.chat_bubble_rounded,
+                active: isActive('/messages'),
+                badge: unread,
+                onTap: () => go('/messages'),
+              ),
+              item(
+                label: 'Профиль',
+                icon: Icons.person_outline_rounded,
+                activeIcon: Icons.person_rounded,
+                active: isActive('/dashboard'),
+                onTap: () => go('/dashboard'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Модалка «Что публикуем?» (`CreateTypeModal`): Обычное объявление / Видео шопс.
 /// Оформлена в тёмной палитре, как в веб-версии (фон #14161A, акцент #B3CCF5).
 Future<void> showCreateTypeSheet(BuildContext context) {

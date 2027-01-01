@@ -28,6 +28,34 @@ class AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final wide = showBottomNav && MediaQuery.sizeOf(context).width >= 900;
+    if (wide) {
+      // Планшеты и широкая ландшафтная ориентация: навигация слева вместо
+      // нижнего меню, чтобы не отнимать высоту у контента.
+      return Scaffold(
+        backgroundColor: background,
+        body: Row(
+          children: [
+            OkiNavRail(activePath: activePath),
+            Expanded(
+              child: Column(
+                children: [
+                  const OkiHeader(),
+                  Expanded(
+                    child: SafeArea(
+                      top: false,
+                      bottom: bottomBar == null,
+                      child: child,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        bottomNavigationBar: bottomBar,
+      );
+    }
     final bottom = (bottomBar == null && !showBottomNav)
         ? null
         : Column(

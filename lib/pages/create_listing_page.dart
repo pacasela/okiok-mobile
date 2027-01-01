@@ -766,41 +766,47 @@ class _CreateListingPageState extends State<CreateListingPage> {
       _photosTotal = picked.length;
       _photosUploading = 0;
     });
-    var added = 0;
     var failed = 0;
     String? lastError;
-    for (final file in picked) {
-      if (!mounted) break;
+    var done = 0;
+    // Грузим фото параллельно, но сохраняем порядок выбора: результат
+    // каждого файла кладём в его ячейку массива.
+    final urls = List<String?>.filled(picked.length, null);
+    await Future.wait(List.generate(picked.length, (i) async {
       try {
-        final url = await uploadPickedFile(state: state, file: file);
-        if (!mounted) break;
-        setState(() {
-          if (_images.length < 10 && !_images.contains(url)) {
-            _images = [..._images, url];
-            _errors = {..._errors}..remove('images');
-            added++;
-          }
-          _photosUploading++;
-        });
+        final url = await uploadPickedFile(state: state, file: picked[i]);
+        if (url.isEmpty) throw StateError('Сервер не вернул ссылку на фото');
+        urls[i] = url;
       } catch (e) {
         failed++;
         lastError = errorMessage(e);
-        if (mounted) setState(() => _photosUploading++);
+      } finally {
+        done++;
+        if (mounted) setState(() => _photosUploading = done);
       }
-    }
+    }));
     if (!mounted) return;
+    var added = 0;
     setState(() {
+      for (final url in urls.whereType<String>()) {
+        if (_images.length < 10 && !_images.contains(url)) {
+          _images = [..._images, url];
+          added++;
+        }
+      }
+      if (added > 0) _errors = {..._errors}..remove('images');
       _uploadingPhotos = false;
       _photosUploading = 0;
       _photosTotal = 0;
     });
+    if (added > 0) _scheduleDraftSave();
     if (failed > 0) {
-      final suffix = lastError == null || lastError.isEmpty ? '' : ': $lastError';
+      final err = lastError;
+      final suffix = err == null || err.isEmpty ? '' : ': $err';
       showOkiToast(context, added > 0 ? 'Загружено фото: $added, не удалось: $failed' : 'Не удалось загрузить фото$suffix', error: true);
     } else if (added > 0) {
       showOkiToast(context, added == 1 ? 'Фото загружено' : 'Загружено фото: $added');
     }
-    if (added > 0) _scheduleDraftSave();
   }
 
   /// Выбор видео с устройства и загрузка через `POST /upload` (как `handleVideoFile`).
@@ -852,6 +858,18 @@ class _CreateListingPageState extends State<CreateListingPage> {
       list[next] = tmp;
       _images = list;
     });
+    _scheduleDraftSave();
+  }
+
+  void _reorderImage(int from, int to) {
+    if (from == to || from < 0 || to < 0 || from >= _images.length || to >= _images.length) return;
+    setState(() {
+      final list = [..._images];
+      final item = list.removeAt(from);
+      list.insert(to, item);
+      _images = list;
+    });
+    HapticFeedback.mediumImpact();
     _scheduleDraftSave();
   }
 
@@ -1350,7 +1368,7 @@ class _CreateListingPageState extends State<CreateListingPage> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Сделайте главное фото при дневном свете — так объявление заметнее. Фото должны соответствовать товару.',
+          'Сделайте главное фото при дневном свете — так объявление заметнее. Фото должны соответствовать товару. Долгое нажатие на фото — переставить.',
           style: TextStyle(fontSize: 12.5, height: 1.5, color: c.muted),
         ),
         const SizedBox(height: 14),
@@ -1365,14 +1383,58 @@ class _CreateListingPageState extends State<CreateListingPage> {
                 for (var i = 0; i < _images.length; i++)
                   SizedBox(
                     width: w,
-                    child: _PhotoTile(
-                      url: _images[i],
-                      isMain: i == 0,
-                      isFirst: i == 0,
-                      isLast: i == _images.length - 1,
-                      onRemove: () => _removeImage(i),
-                      onMoveLeft: () => _moveImage(i, -1),
-                      onMoveRight: () => _moveImage(i, 1),
+                    child: DragTarget<int>(
+                      onWillAcceptWithDetails: (details) => details.data != i,
+                      onAcceptWithDetails: (details) => _reorderImage(details.data, i),
+                      builder: (context, candidateData, rejectedData) {
+                        final hovering = candidateData.isNotEmpty;
+                        final tile = _PhotoTile(
+                          url: _images[i],
+                          isMain: i == 0,
+                          isFirst: i == 0,
+                          isLast: i == _images.length - 1,
+                          onRemove: () => _removeImage(i),
+                          onMoveLeft: () => _moveImage(i, -1),
+                          onMoveRight: () => _moveImage(i, 1),
+                        );
+                        return AnimatedScale(
+                          scale: hovering ? 1.04 : 1.0,
+                          duration: const Duration(milliseconds: 140),
+                          child: LongPressDraggable<int>(
+                            data: i,
+                            delay: const Duration(milliseconds: 220),
+                            feedback: Material(
+                              color: Colors.transparent,
+                              child: SizedBox(
+                                width: w,
+                                height: w,
+                                child: Opacity(
+                                  opacity: 0.88,
+                                  child: _PhotoTile(
+                                    url: _images[i],
+                                    isMain: i == 0,
+                                    isFirst: i == 0,
+                                    isLast: _images.length == 1,
+                                    onRemove: () {},
+                                    onMoveLeft: () {},
+                                    onMoveRight: () {},
+                                  ),
+                                ),
+                              ),
+                            ),
+                            childWhenDragging: Opacity(opacity: 0.3, child: tile),
+                            child: Container(
+                              decoration: hovering
+                                  ? BoxDecoration(
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(color: c.primary, width: 2),
+                                    )
+                                  : null,
+                              child: tile,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 if (_images.length < 10)
