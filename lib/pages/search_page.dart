@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/formatters.dart';
+import '../core/search_history.dart';
 import '../data/api_client.dart';
 import '../data/models.dart';
 import '../state/app_state.dart';
@@ -132,6 +135,7 @@ class _SearchPageState extends State<SearchPage> {
     super.initState();
     _filters = _filtersFromArgs();
     _sort = (widget.args['sort'] ?? 'new').toString();
+    _rememberQuery();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _load();
       if (asBool(widget.args['openFilters'])) {
@@ -146,8 +150,16 @@ class _SearchPageState extends State<SearchPage> {
     if (oldWidget.args != widget.args) {
       _filters = _filtersFromArgs();
       _sort = (widget.args['sort'] ?? 'new').toString();
+      _rememberQuery();
       _load();
     }
+  }
+
+  /// Запросы, открытые по ссылке/из подписок/из категорий, тоже попадают
+  /// в историю поиска на устройстве.
+  void _rememberQuery() {
+    final q = _query.trim();
+    if (q.isNotEmpty) unawaited(SearchHistory.add(q));
   }
 
   Future<void> _load({bool more = false}) async {

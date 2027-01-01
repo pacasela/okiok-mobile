@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../core/category_icons.dart';
 import '../core/formatters.dart';
+import '../core/search_history.dart';
+import '../data/models.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
@@ -20,6 +25,13 @@ class _OkiHeaderState extends State<OkiHeader> {
   bool _searchOpen = false;
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  List<String> _recent = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadRecent());
+  }
 
   @override
   void dispose() {
@@ -28,20 +40,65 @@ class _OkiHeaderState extends State<OkiHeader> {
     super.dispose();
   }
 
+  Future<void> _loadRecent() async {
+    final items = await SearchHistory.load();
+    if (!mounted) return;
+    setState(() => _recent = items);
+  }
+
+  Future<void> _rememberQuery(String q) async {
+    final items = await SearchHistory.add(q);
+    if (!mounted) return;
+    setState(() => _recent = items);
+  }
+
+  Future<void> _forgetQuery(String q) async {
+    final items = await SearchHistory.remove(q);
+    if (!mounted) return;
+    setState(() => _recent = items);
+  }
+
+  Future<void> _clearRecent() async {
+    final items = await SearchHistory.clear();
+    if (!mounted) return;
+    setState(() => _recent = items);
+  }
+
   void _toggleSearch() {
-    setState(() => _searchOpen = !_searchOpen);
-    if (_searchOpen) {
+    final open = !_searchOpen;
+    if (!open) _searchCtrl.clear();
+    setState(() => _searchOpen = open);
+    if (open) {
+      unawaited(_loadRecent());
       WidgetsBinding.instance.addPostFrameCallback((_) => _searchFocus.requestFocus());
     } else {
       _searchFocus.unfocus();
     }
   }
 
-  void _submitSearch() {
-    final q = _searchCtrl.text.trim();
+  void _closeSearch() {
     _searchFocus.unfocus();
+    _searchCtrl.clear();
+    if (_searchOpen) setState(() => _searchOpen = false);
+  }
+
+  void _submitSearch({String? query}) {
+    final q = (query ?? _searchCtrl.text).trim();
+    _searchFocus.unfocus();
+    _searchCtrl.clear();
     setState(() => _searchOpen = false);
+    if (q.isNotEmpty) unawaited(_rememberQuery(q));
     Navigator.of(context).pushNamed('/search', arguments: {'query': q});
+  }
+
+  void _goCategory(Category category) {
+    _closeSearch();
+    Navigator.of(context).pushNamed('/category/${category.slug}');
+  }
+
+  void _searchCity(String city) {
+    _closeSearch();
+    Navigator.of(context).pushNamed('/search', arguments: {'city': city});
   }
 
   @override
@@ -147,12 +204,326 @@ class _OkiHeaderState extends State<OkiHeader> {
                           opacity: t,
                           child: Transform.translate(offset: Offset(0, (1 - t) * -10), child: child),
                         ),
-                        child: _searchBar(c),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _searchBar(c),
+                            _searchSuggestions(c),
+                          ],
+                        ),
                       ),
                     )
                   : const SizedBox(width: double.infinity, height: 0),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Подсказки под строкой поиска: при пустом поле — история запросов и
+  /// популярные категории, при вводе — «Искать “…”», совпадения из истории,
+  /// категорий и городов.
+  Widget _searchSuggestions(OkiColors c) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _searchCtrl,
+      builder: (context, value, _) {
+        final typed = value.text.trim();
+        final q = typed.toLowerCase();
+        final state = context.read<AppState>();
+
+        final history = q.isEmpty
+            ? _recent
+            : _recent
+                .where((x) => x.toLowerCase().contains(q) && x.toLowerCase() != q)
+                .take(3)
+                .toList();
+        final categories = _categorySuggestions(state, q);
+        final cities = _matchingValues(state.cities, q, limit: 4);
+
+        if (q.isEmpty) {
+          if (history.isEmpty && categories.isEmpty) return const SizedBox.shrink();
+        }
+
+        final maxHeight = (MediaQuery.sizeOf(context).height * 0.36).clamp(160.0, 300.0);
+
+        return Container(
+          margin: const EdgeInsets.only(top: 8),
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: c.outline.withValues(alpha: 0.55)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: c.isDark ? 0.30 : 0.08),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (q.isEmpty) ...[
+                  if (history.isNotEmpty) ...[
+                    _suggestHeader(
+                      c,
+                      'История поиска',
+                      trailing: InkWell(
+                        onTap: () => unawaited(_clearRecent()),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+                          child: Text(
+                            'Очистить',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.primary),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: [
+                        for (final item in history) _historyChip(c, item),
+                      ],
+                    ),
+                  ],
+                  if (categories.isNotEmpty) ...[
+                    if (history.isNotEmpty) const SizedBox(height: 12),
+                    _suggestHeader(c, 'Популярные категории'),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: [
+                        for (final cat in categories)
+                          OkiChip(
+                            label: cat.name,
+                            icon: categoryIconFor(slug: cat.slug, name: cat.name, icon: cat.icon),
+                            onTap: () => _goCategory(cat),
+                          ),
+                      ],
+                    ),
+                  ],
+                ] else ...[
+                  _suggestRow(
+                    c,
+                    icon: Icons.search_rounded,
+                    label: 'Искать «$typed»',
+                    subtitle: '',
+                    highlighted: true,
+                    onTap: () => _submitSearch(),
+                  ),
+                  if (history.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    _suggestHeader(c, 'История поиска'),
+                    for (final item in history)
+                      _suggestRow(
+                        c,
+                        icon: Icons.history_rounded,
+                        label: item,
+                        subtitle: 'Недавний запрос',
+                        onTap: () => _submitSearch(query: item),
+                      ),
+                  ],
+                  if (categories.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    _suggestHeader(c, 'Категории'),
+                    for (final cat in categories)
+                      _suggestRow(
+                        c,
+                        icon: categoryIconFor(slug: cat.slug, name: cat.name, icon: cat.icon),
+                        label: cat.name,
+                        subtitle: 'Категория',
+                        onTap: () => _goCategory(cat),
+                      ),
+                  ],
+                  if (cities.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    _suggestHeader(c, 'Города'),
+                    for (final city in cities)
+                      _suggestRow(
+                        c,
+                        icon: Icons.location_on_outlined,
+                        label: city,
+                        subtitle: 'Поиск в городе',
+                        onTap: () => _searchCity(city),
+                      ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Категории для подсказок: при пустом запросе — топ корневых по числу
+  /// объявлений, при вводе — совпадения по названию (сначала с начала слова).
+  List<Category> _categorySuggestions(AppState state, String q) {
+    final all = state.categories.isNotEmpty ? state.categories : state.rootCategories;
+    if (q.isEmpty) {
+      final roots = state.rootCategories.isNotEmpty ? state.rootCategories : all;
+      final sorted = [...roots]..sort((a, b) {
+          final byCount = b.listingsCount.compareTo(a.listingsCount);
+          return byCount != 0 ? byCount : a.name.compareTo(b.name);
+        });
+      return sorted.take(6).toList();
+    }
+    final starts = <Category>[];
+    final contains = <Category>[];
+    for (final cat in all) {
+      final name = cat.name.toLowerCase();
+      if (name.startsWith(q)) {
+        starts.add(cat);
+      } else if (name.contains(q)) {
+        contains.add(cat);
+      }
+    }
+    return [...starts, ...contains].take(5).toList();
+  }
+
+  List<String> _matchingValues(List<String> values, String q, {int limit = 4}) {
+    if (q.isEmpty) return const [];
+    final starts = <String>[];
+    final contains = <String>[];
+    for (final v in values) {
+      final low = v.toLowerCase();
+      if (!low.contains(q)) continue;
+      if (low.startsWith(q)) {
+        starts.add(v);
+      } else {
+        contains.add(v);
+      }
+    }
+    return [...starts, ...contains].take(limit).toList();
+  }
+
+  Widget _suggestHeader(OkiColors c, String title, {Widget? trailing}) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, right: 2, bottom: 8, top: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.2, color: c.muted),
+            ),
+          ),
+          if (trailing != null) trailing,
+        ],
+      ),
+    );
+  }
+
+  Widget _historyChip(OkiColors c, String query) {
+    return Material(
+      color: c.low,
+      shape: StadiumBorder(side: BorderSide(color: c.outline.withValues(alpha: 0.55))),
+      child: SizedBox(
+        height: 32,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: () => _submitSearch(query: query),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(11, 0, 6, 0),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.history_rounded, size: 14, color: c.muted),
+                    const SizedBox(width: 5),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 170),
+                      child: Text(
+                        query,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            InkWell(
+              key: ValueKey('search-history-remove-$query'),
+              customBorder: const CircleBorder(),
+              onTap: () => unawaited(_forgetQuery(query)),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Icon(Icons.close_rounded, size: 13, color: c.muted),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _suggestRow(
+    OkiColors c, {
+    required IconData icon,
+    required String label,
+    required String subtitle,
+    required VoidCallback onTap,
+    bool highlighted = false,
+  }) {
+    return Material(
+      color: highlighted ? c.primaryContainer.withValues(alpha: 0.55) : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+          child: Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: highlighted ? c.primary : c.low,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 16, color: highlighted ? c.onPrimary : c.primary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: highlighted ? c.onContainer : c.text,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: highlighted ? c.onContainer.withValues(alpha: 0.75) : c.muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (!highlighted) Icon(Icons.north_west_rounded, size: 14, color: c.muted.withValues(alpha: 0.7)),
+            ],
+          ),
         ),
       ),
     );
