@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_config.dart';
 import '../core/formatters.dart';
+import '../core/share.dart';
 import '../data/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -331,13 +332,20 @@ class _ListingDetailPageState extends State<ListingDetailPage> {
     }
   }
 
-  void _share() {
+  Future<void> _share() async {
     final l = _listing;
     if (l == null) return;
     final path = '/product/${l.slug}';
     final absolute = AppConfig.absolute(path);
     final url = absolute.isEmpty ? path : absolute;
-    Clipboard.setData(ClipboardData(text: url));
+    final title = l.title.trim();
+    final text = title.isEmpty ? url : '$title — $url';
+    // Системное меню «Поделиться»; если платформа его не поддерживает —
+    // копируем ссылку в буфер обмена, как раньше.
+    final shared = await shareText(text: text, subject: title.isEmpty ? 'Объявление OkiOk' : title);
+    if (shared || !mounted) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
     showOkiToast(context, 'Ссылка скопирована');
   }
 

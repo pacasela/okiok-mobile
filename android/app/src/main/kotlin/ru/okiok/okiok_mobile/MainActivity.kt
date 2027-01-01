@@ -14,12 +14,14 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val PUSH_CHANNEL = "ru.okiok.mobile/push"
+        private const val SHARE_CHANNEL = "ru.okiok.mobile/share"
         private const val REQUEST_POST_NOTIFICATIONS = 1001
     }
 
     private var pendingLink: String? = null
     private var pendingType: String? = null
     private var pushChannel: MethodChannel? = null
+    private var shareChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +55,32 @@ class MainActivity : FlutterActivity() {
                     result.success(meta?.getString("ru.rustore.sdk.pushclient.project_id") ?: "")
                 }
                 else -> result.notImplemented()
+            }
+        }
+        // Системное меню «Поделиться» для объявлений и шопсов.
+        shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL)
+        shareChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "shareText") {
+                val text = call.argument<String>("text") ?: ""
+                if (text.isBlank()) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        val subject = call.argument<String>("subject")
+                        if (!subject.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                    }
+                    val chooserTitle = call.argument<String>("title")?.takeIf { it.isNotBlank() } ?: "Поделиться"
+                    startActivity(Intent.createChooser(send, chooserTitle))
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            } else {
+                result.notImplemented()
             }
         }
     }

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../core/app_config.dart';
 import '../core/formatters.dart';
 import '../core/motion.dart';
+import '../core/share.dart';
 import '../data/api_client.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
@@ -732,10 +733,17 @@ class _ShopsViewerState extends State<_ShopsViewer> {
     }
   }
 
-  void _share(ShopFeedItem item) {
+  Future<void> _share(ShopFeedItem item) async {
     final path = '/shops?story=${item.id}';
     final absolute = AppConfig.absolute(path);
-    Clipboard.setData(ClipboardData(text: absolute.isEmpty ? path : absolute));
+    final url = absolute.isEmpty ? path : absolute;
+    final caption = item.caption.trim();
+    final shortCaption = caption.length > 90 ? '${caption.substring(0, 90)}…' : caption;
+    final text = shortCaption.isEmpty ? url : '$shortCaption — $url';
+    final shared = await shareText(text: text, subject: 'Видео-шопс OkiOk');
+    if (shared || !mounted) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
     showOkiToast(context, 'Ссылка на шопс скопирована');
   }
 
