@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/api_cache.dart';
@@ -28,7 +29,32 @@ class ApiClient {
   final String baseUrl;
   String? token;
 
+  /// true, если последний запрос не дошёл до сервера (нет сети, таймаут,
+  /// обрыв соединения). Любой полученный HTTP-ответ (даже 4xx/5xx) сбрасывает
+  /// флаг: сервер доступен. Используется баннером «Нет подключения».
+  final ValueNotifier<bool> offline = ValueNotifier<bool>(false);
+
   static const _timeout = Duration(seconds: 9);
+
+  void _setOffline(bool value) {
+    if (offline.value != value) offline.value = value;
+  }
+
+  /// Внеочередная проверка связи (кнопка «Повторить» и автоопроба баннера):
+  /// лёгкий GET `/settings` мимо кэша с коротким таймаутом. При ответе
+  /// сервера сбрасывает [offline] и возвращает true.
+  Future<bool> ping() async {
+    if (baseUrl.isEmpty) return false;
+    try {
+      await _http
+          .get(Uri.parse('$baseUrl/settings'), headers: const {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 4));
+      _setOffline(false);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Map<String, String> get _headers => {
         'Accept': 'application/json',
@@ -86,6 +112,8 @@ class ApiClient {
         default:
           throw ApiException('Неподдерживаемый метод $method');
       }
+      // Ответ получен — сервер доступен, даже если это 4xx/5xx.
+      _setOffline(false);
       final decoded = await _decode(res);
       if (cacheKey != null) unawaited(ApiCache.write(cacheKey, decoded));
       return decoded;
@@ -96,14 +124,17 @@ class ApiClient {
       }
       rethrow;
     } on TimeoutException {
+      _setOffline(true);
       final cached = cacheKey == null ? null : await ApiCache.read(cacheKey);
       if (cached != null) return cached;
       throw ApiException('Сервер не отвечает. Проверьте подключение к интернету.');
     } on SocketException {
+      _setOffline(true);
       final cached = cacheKey == null ? null : await ApiCache.read(cacheKey);
       if (cached != null) return cached;
       throw ApiException('Нет подключения к интернету.');
     } on http.ClientException catch (e) {
+      _setOffline(true);
       final cached = cacheKey == null ? null : await ApiCache.read(cacheKey);
       if (cached != null) return cached;
       throw ApiException('Ошибка сети: ${e.message}');

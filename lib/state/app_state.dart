@@ -26,9 +26,54 @@ class BuyServiceResult {
 /// авторизация, избранное, чаты, уведомления. Работает с реальным API OkiOk
 /// (адрес задаётся при сборке), без демо-данных и заглушек.
 class AppState extends ChangeNotifier {
-  AppState({ApiClient? api}) : api = api ?? ApiClient();
+  AppState({ApiClient? api}) : api = api ?? ApiClient() {
+    this.api.offline.addListener(_onApiConnectivityChanged);
+  }
 
   final ApiClient api;
+
+  // ── Сеть ──
+  /// Последний запрос к API не дошёл из-за сети/таймаута — показываем баннер
+  /// «Нет подключения к интернету» и пробуем переподключиться.
+  bool networkOffline = false;
+  bool retryingConnection = false;
+
+  void _onApiConnectivityChanged() {
+    final offline = api.offline.value;
+    if (offline == networkOffline) return;
+    final wasOffline = networkOffline;
+    networkOffline = offline;
+    if (wasOffline && !offline && isAuthed) {
+      // Связь вернулась — обновляем уведомления и счётчик в шапке.
+      unawaited(refreshNotifications());
+    }
+    notifyListeners();
+  }
+
+  /// Внеочередная проверка связи (кнопка «Повторить» и автоопроба баннера).
+  Future<void> retryConnection() async {
+    if (retryingConnection) return;
+    retryingConnection = true;
+    notifyListeners();
+    try {
+      await api.ping();
+    } finally {
+      if (!disposed) {
+        retryingConnection = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  bool get disposed => _disposed;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    api.offline.removeListener(_onApiConnectivityChanged);
+    super.dispose();
+  }
   /// Рекламный модуль `ads`: активность, слоты, попапы, продвигаемые магазины.
   late final AdsController ads = AdsController(api);
   SharedPreferences? _prefs;

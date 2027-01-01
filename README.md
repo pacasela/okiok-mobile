@@ -12,7 +12,7 @@ Android-приложение OkiOk (Flutter) для доски объявлен�
 - Платформа: Android (minSdk 24, targetSdk 36)
 - API: задаётся при сборке через `--dart-define=API_BASE_URL`
 - Лицензия: MIT (`LICENSE`)
-- Версия: `1.0.13+14` (versionName 1.0.13, versionCode 14) — изменения см. в [CHANGELOG.md](CHANGELOG.md)
+- Версия: `1.0.14+15` (versionName 1.0.14, versionCode 15) — изменения см. в [CHANGELOG.md](CHANGELOG.md)
 - AI-функции (подбор категории, текст объявления, AI-помощник магазина) работают через сервер CMS (GigaChat); ключ настраивается в `server/.env` CMS, в приложении ключей нет
 
 ---
@@ -173,7 +173,7 @@ flutter build appbundle --release --dart-define=API_BASE_URL="https://your-cms.e
 Версия берётся из `pubspec.yaml`:
 
 ```yaml
-version: 1.0.13+14  # versionName+versionCode
+version: 1.0.14+15  # versionName+versionCode
 ```
 
 Актуальный список изменений — в [CHANGELOG.md](CHANGELOG.md).

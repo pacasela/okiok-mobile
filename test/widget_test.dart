@@ -362,12 +362,17 @@ void main() {
   });
 
   testWidgets('OkiSubPage показывает переданный bottomBar (поле ввода чата)', (tester) async {
-    await tester.pumpWidget(const MaterialApp(
-      home: OkiSubPage(
-        title: 'Диалог',
-        showBottomNav: false,
-        bottomBar: Text('COMPOSER'),
-        child: SizedBox(),
+    final state = AppState();
+    addTearDown(state.dispose);
+    await tester.pumpWidget(ChangeNotifierProvider<AppState>.value(
+      value: state,
+      child: const MaterialApp(
+        home: OkiSubPage(
+          title: 'Диалог',
+          showBottomNav: false,
+          bottomBar: Text('COMPOSER'),
+          child: SizedBox(),
+        ),
       ),
     ));
     expect(find.text('COMPOSER'), findsOneWidget);

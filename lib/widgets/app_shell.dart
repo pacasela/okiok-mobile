@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/tokens.dart';
 import '../widgets/bottom_nav.dart';
 import '../widgets/header.dart';
+import '../widgets/offline_banner.dart';
 
 /// Оболочка экрана: шапка OkiOk + прокручиваемое содержимое + нижняя навигация.
 /// Полный аналог `AppLayout.tsx` на мобильной вёрстке.
@@ -41,6 +42,7 @@ class AppShell extends StatelessWidget {
               child: Column(
                 children: [
                   const OkiHeader(),
+                  const OfflineBanner(),
                   Expanded(
                     child: SafeArea(
                       top: false,
@@ -70,6 +72,7 @@ class AppShell extends StatelessWidget {
       body: Column(
         children: [
           const OkiHeader(),
+          const OfflineBanner(),
           Expanded(
             child: SafeArea(
               top: false,
@@ -135,6 +138,7 @@ class OkiSubPage extends StatelessWidget {
               onSubtitleTap: onSubtitleTap,
               subtitleAccent: subtitleAccent,
             ),
+            const OfflineBanner(),
             Expanded(child: child),
             // bottomBar (например, поле ввода в чате) держим внутри body, а не
             // в bottomNavigationBar: Scaffold поднимает body над клавиатурой,
