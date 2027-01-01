@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
 
-import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:flutter/foundation.dart' show ChangeNotifier, visibleForTesting;
 import 'package:flutter/widgets.dart' show ImageProvider, WidgetsBinding;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -71,6 +71,11 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final timer in _typingTimers.values) {
+      timer.cancel();
+    }
+    _typingTimers.clear();
+    _wsReconnect?.cancel();
     api.offline.removeListener(_onApiConnectivityChanged);
     super.dispose();
   }
@@ -241,6 +246,44 @@ class AppState extends ChangeNotifier {
   Timer? _wsReconnect;
   int _wsAttempt = 0;
   String? _activeConversationId;
+
+  // Индикатор «печатает…»: событие приходит по WS в комнату диалога и
+  // живёт 4 секунды; отправка сигналов ограничена разом в 2 секунды.
+  final Set<String> _typingConversations = {};
+  final Map<String, Timer> _typingTimers = {};
+  final Map<String, DateTime> _typingSentAt = {};
+
+  bool isTyping(String conversationId) => _typingConversations.contains(conversationId);
+
+  /// Сообщить серверу, что пользователь печатает в диалоге (вызывается из
+  /// строки ввода, не чаще раза в 2 секунды на диалог).
+  void notifyTyping(String conversationId) {
+    if (!isAuthed || conversationId.isEmpty || _ws == null) return;
+    final now = DateTime.now();
+    final last = _typingSentAt[conversationId];
+    if (last != null && now.difference(last) < const Duration(seconds: 2)) return;
+    _typingSentAt[conversationId] = now;
+    _wsSend({'type': 'typing', 'conversationId': conversationId});
+  }
+
+  void _clearTyping(String conversationId) {
+    _typingTimers.remove(conversationId)?.cancel();
+    _typingConversations.remove(conversationId);
+  }
+
+  void _onTypingEvent(String conversationId) {
+    if (conversationId.isEmpty || _activeConversationId != conversationId) return;
+    _typingConversations.add(conversationId);
+    _typingTimers.remove(conversationId)?.cancel();
+    _typingTimers[conversationId] = Timer(const Duration(seconds: 4), () {
+      _typingTimers.remove(conversationId);
+      if (_typingConversations.remove(conversationId) && !_disposed) notifyListeners();
+    });
+    if (!_disposed) notifyListeners();
+  }
+
+  @visibleForTesting
+  void debugHandleWsMessage(String raw) => _onWsMessage(raw);
 
   // ── Уведомления ──
   static const int notificationsPageSize = 50;
@@ -1557,6 +1600,12 @@ class AppState extends ChangeNotifier {
     _ws?.close();
     _ws = null;
     _activeConversationId = null;
+    for (final timer in _typingTimers.values) {
+      timer.cancel();
+    }
+    _typingTimers.clear();
+    _typingConversations.clear();
+    _typingSentAt.clear();
   }
 
   void _wsSend(Map<String, dynamic> data) {
@@ -1581,7 +1630,10 @@ class AppState extends ChangeNotifier {
     final prev = _activeConversationId;
     if (prev == id) return;
     _activeConversationId = id;
-    if (prev != null) _wsLeaveConversation(prev);
+    if (prev != null) {
+      _wsLeaveConversation(prev);
+      _clearTyping(prev);
+    }
     if (id != null) _wsJoinConversation(id);
   }
 
@@ -1598,6 +1650,11 @@ class AppState extends ChangeNotifier {
     final convId = (data['conversationId'] ?? '').toString();
     if (convId.isEmpty) return;
     final uid = user?.id;
+    if (type == 'typing') {
+      final from = (data['userId'] ?? '').toString();
+      if (from.isNotEmpty && from != (uid ?? '')) _onTypingEvent(convId);
+      return;
+    }
     if (type == 'new_message' && data['message'] is Map) {
       final msg = ChatMessage.fromJson(Map<String, dynamic>.from(data['message'] as Map), currentUserId: uid);
       final list = List<ChatMessage>.of(messagesOf(convId));

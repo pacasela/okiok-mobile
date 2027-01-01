@@ -395,4 +395,39 @@ void main() {
     expect(find.text('PRODUCT_PAGE'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('индикатор «печатает…» появляется по WS и исчезает через 4 секунды', (tester) async {
+    _setSize(tester);
+    SharedPreferences.setMockInitialValues({_safetyKey: '1'});
+    final api = _ChatApi(messages: [
+      {'id': 'm1', 'text': 'Привет', 'sender_id': 'other', 'created_at': '2027-01-01T10:00:00Z'},
+    ]);
+    final state = _makeState(api);
+    await _mount(tester, state);
+
+    expect(find.byKey(const ValueKey('chat-typing-indicator')), findsNothing);
+    expect(find.text('печатает…'), findsNothing);
+
+    state.debugHandleWsMessage(jsonEncode({
+      'type': 'typing',
+      'conversationId': _convId,
+      'userId': 'other',
+    }));
+    await _settle(tester, 2);
+    expect(find.byKey(const ValueKey('chat-typing-indicator')), findsOneWidget);
+    expect(find.text('печатает…'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Своё событие и событие чужого диалога индикатор не включают.
+    state.debugHandleWsMessage(jsonEncode({
+      'type': 'typing',
+      'conversationId': _convId,
+      'userId': 'me',
+    }));
+    expect(find.byKey(const ValueKey('chat-typing-indicator')), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 4));
+    await _settle(tester, 2);
+    expect(find.byKey(const ValueKey('chat-typing-indicator')), findsNothing);
+  });
 }

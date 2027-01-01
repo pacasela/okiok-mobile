@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' as io;
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -89,6 +90,11 @@ class _ChatPageState extends State<ChatPage> {
   /// между микрофоном (пустое поле) и отправкой (есть текст или вложение),
   /// как в веб-версии.
   void _onComposeChanged() {
+    // Сигнал «печатает…» уходит только при непустом тексте и не чаще раза
+    // в 2 секунды на диалог (троттлинг внутри AppState.notifyTyping).
+    if (_ctrl.text.trim().isNotEmpty) {
+      _state?.notifyTyping(widget.conversationId);
+    }
     if (mounted) setState(() {});
   }
 
@@ -627,7 +633,36 @@ class _ChatPageState extends State<ChatPage> {
                         },
                       ),
           ),
+          if (state.isTyping(widget.conversationId)) _typingIndicator(c),
           if (widget.showQuickReplies) _quickBar(c, state, conv),
+        ],
+      ),
+    );
+  }
+
+  /// Индикатор «печатает…» над строкой ввода: облачко с тремя точками.
+  Widget _typingIndicator(OkiColors c) {
+    return Container(
+      key: const ValueKey('chat-typing-indicator'),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(16),
+                topRight: Radius.circular(16),
+                bottomRight: Radius.circular(16),
+                bottomLeft: Radius.circular(4),
+              ),
+              border: Border.all(color: c.outline.withValues(alpha: 0.6)),
+            ),
+            child: const _TypingDots(),
+          ),
+          const SizedBox(width: 7),
+          Text('печатает…', style: TextStyle(fontSize: 11.5, color: c.muted)),
         ],
       ),
     );
@@ -1478,6 +1513,65 @@ class _ImageGalleryDialogState extends State<_ImageGalleryDialog> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Три «прыгающие» точки индикатора «печатает…».
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.oki;
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++) ...[
+              if (i > 0) const SizedBox(width: 4),
+              Builder(
+                builder: (_) {
+                  final t = (_ctrl.value - i * 0.15) % 1.0;
+                  final lift = t < 0.5 ? math.sin(t / 0.5 * math.pi).clamp(0.0, 1.0) : 0.0;
+                  return Transform.translate(
+                    offset: Offset(0, -3.0 * lift),
+                    child: Opacity(
+                      opacity: 0.45 + 0.55 * lift,
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(color: c.muted, shape: BoxShape.circle),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
