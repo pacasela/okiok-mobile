@@ -18,10 +18,31 @@ class NotificationsPage extends StatefulWidget {
 }
 
 class _NotificationsPageState extends State<NotificationsPage> {
+  final ScrollController _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => context.read<AppState>().ensureNotifications());
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Ленивая догрузка: когда до конца списка осталось меньше ~280 px,
+  /// запрашиваем следующую страницу (кнопка «Показать ещё» — запасной путь).
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    if (pos.maxScrollExtent - pos.pixels > 280) return;
+    final state = context.read<AppState>();
+    if (!state.notificationsLoaded || !state.notificationsHasMore || state.loadingMoreNotifications) return;
+    state.loadMoreNotifications();
   }
 
   void _open(AppNotification n) {
@@ -42,81 +63,134 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final state = context.watch<AppState>();
     final items = state.notifications;
     final unread = state.unreadNotificationsCount;
+    final hasFooter = state.notificationsHasMore || state.loadingMoreNotifications;
+    final sidePadding = const EdgeInsets.symmetric(horizontal: OkiMetrics.pagePadding);
+
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 18),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Личный кабинет', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.primary)),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Icon(Icons.notifications_none_rounded, size: 24, color: c.text),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text('Уведомления', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -1, height: 1.12, color: c.text)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    unread > 0 ? '$unread ${plural(unread, 'непрочитанное', 'непрочитанных', 'непрочитанных')}' : 'Все уведомления прочитаны',
+                    style: TextStyle(fontSize: 13, color: c.muted),
+                  ),
+                ],
+              ),
+            ),
+            if (unread > 0)
+              OutlinedButton.icon(
+                onPressed: () {
+                  state.markAllNotificationsRead();
+                  showOkiToast(context, 'Все уведомления прочитаны');
+                },
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  backgroundColor: c.primaryContainer,
+                  foregroundColor: c.onContainer,
+                  side: BorderSide.none,
+                  textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+                icon: const Icon(Icons.done_all_rounded, size: 16),
+                label: const Text('Прочитать все'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
 
     return AppShell(
       activePath: '/notifications',
       child: RefreshIndicator(
         color: c.primary,
-        onRefresh: () async {
-          await Future<void>.delayed(const Duration(milliseconds: 250));
-        },
-        child: ListView(
+        onRefresh: () => context.read<AppState>().refreshNotifications(),
+        child: CustomScrollView(
+          controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(OkiMetrics.pagePadding, 0, OkiMetrics.pagePadding, 28),
-          children: [
-            const SizedBox(height: 18),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
+          slivers: [
+            SliverPadding(
+              padding: sidePadding,
+              sliver: SliverToBoxAdapter(child: header),
+            ),
+            if (!state.notificationsLoaded)
+              SliverPadding(
+                padding: sidePadding,
+                sliver: SliverToBoxAdapter(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Личный кабинет', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.primary)),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Icon(Icons.notifications_none_rounded, size: 24, color: c.text),
-                          const SizedBox(width: 7),
-                          Flexible(
-                            child: Text('Уведомления', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -1, height: 1.12, color: c.text)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        unread > 0 ? '$unread ${plural(unread, 'непрочитанное', 'непрочитанных', 'непрочитанных')}' : 'Все уведомления прочитаны',
-                        style: TextStyle(fontSize: 13, color: c.muted),
-                      ),
+                      for (var i = 0; i < 4; i++) ...[
+                        if (i > 0) const SizedBox(height: 9),
+                        const Skeleton(height: 84, radius: 18),
+                      ],
                     ],
                   ),
                 ),
-                if (unread > 0)
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      state.markAllNotificationsRead();
-                      showOkiToast(context, 'Все уведомления прочитаны');
-                    },
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 38),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      backgroundColor: c.primaryContainer,
-                      foregroundColor: c.onContainer,
-                      side: BorderSide.none,
-                      textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                    ),
-                    icon: const Icon(Icons.done_all_rounded, size: 16),
-                    label: const Text('Прочитать все'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (!state.notificationsLoaded)
-              for (var i = 0; i < 4; i++) ...[
-                if (i > 0) const SizedBox(height: 9),
-                const Skeleton(height: 84, radius: 18),
-              ]
+              )
             else if (items.isEmpty)
-              const OkiEmptyState(
-                icon: Icons.notifications_none_rounded,
-                title: 'Нет уведомлений',
-                message: 'Здесь появятся ответы на объявления, сообщения и новости сервиса.',
+              const SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: OkiMetrics.pagePadding),
+                sliver: SliverToBoxAdapter(
+                  child: OkiEmptyState(
+                    icon: Icons.notifications_none_rounded,
+                    title: 'Нет уведомлений',
+                    message: 'Здесь появятся ответы на объявления, сообщения и новости сервиса.',
+                  ),
+                ),
               )
             else
-              for (var i = 0; i < items.length; i++) ...[
-                if (i > 0) const SizedBox(height: 9),
-                _NotifTile(n: items[i], onTap: () => _open(items[i])),
-              ],
+              SliverPadding(
+                padding: sidePadding,
+                sliver: SliverList.builder(
+                  itemCount: items.length + (hasFooter ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (index == items.length) {
+                      if (state.loadingMoreNotifications) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+                          ),
+                        );
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: OutlinedButton.icon(
+                          onPressed: () => context.read<AppState>().loadMoreNotifications(),
+                          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                          icon: const Icon(Icons.expand_more_rounded, size: 18),
+                          label: const Text('Показать ещё'),
+                        ),
+                      );
+                    }
+                    final n = items[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 9),
+                      child: _NotifTile(n: n, onTap: () => _open(n)),
+                    );
+                  },
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 28)),
           ],
         ),
       ),

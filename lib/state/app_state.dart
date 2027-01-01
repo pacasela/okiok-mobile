@@ -198,9 +198,18 @@ class AppState extends ChangeNotifier {
   String? _activeConversationId;
 
   // ── Уведомления ──
+  static const int notificationsPageSize = 50;
+  static const int notificationsMorePageSize = 30;
   List<AppNotification> notifications = const [];
   bool notificationsLoaded = false;
-  int get unreadNotificationsCount => notifications.where((n) => !n.isRead).length;
+  /// На сервере есть ещё уведомления — можно догрузить следующую страницу.
+  bool notificationsHasMore = false;
+  bool loadingMoreNotifications = false;
+  /// Общее число непрочитанных из ответа сервера `{notifications, unread}`
+  /// (учитывает и ещё не загруженные страницы). null — считаем по списку.
+  int? _notificationsUnreadTotal;
+  int get unreadNotificationsCount =>
+      _notificationsUnreadTotal ?? notifications.where((n) => !n.isRead).length;
 
   // ── Кошелёк ──
   /// Применение промокода (`POST /promos/apply`).
@@ -1225,6 +1234,9 @@ class AppState extends ChangeNotifier {
     _messages.clear();
     notifications = const [];
     notificationsLoaded = false;
+    notificationsHasMore = false;
+    loadingMoreNotifications = false;
+    _notificationsUnreadTotal = null;
     transactions = const [];
     walletLoaded = false;
     walletBalance = 0;
@@ -1277,9 +1289,11 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
     if (!current()) return;
     try {
-      final rows = await api.fetchNotifications();
+      final res = await api.fetchNotificationsPage(limit: notificationsPageSize, offset: 0);
       if (!current()) return;
-      notifications = rows.map(AppNotification.fromJson).toList();
+      notifications = res.items.map(AppNotification.fromJson).toList();
+      _notificationsUnreadTotal = res.unread;
+      notificationsHasMore = res.items.length >= notificationsPageSize;
       notificationsLoaded = true;
     } catch (_) {}
     if (!current()) return;
@@ -1590,22 +1604,56 @@ class AppState extends ChangeNotifier {
     if (notificationsLoaded) return;
     if (token == null) {
       notifications = const [];
+      _notificationsUnreadTotal = null;
+      notificationsHasMore = false;
       notificationsLoaded = true;
       notifyListeners();
       return;
     }
     try {
-      final rows = await api.fetchNotifications();
-      notifications = rows.map(AppNotification.fromJson).toList();
+      final res = await api.fetchNotificationsPage(limit: notificationsPageSize, offset: 0);
+      notifications = res.items.map(AppNotification.fromJson).toList();
+      _notificationsUnreadTotal = res.unread;
+      notificationsHasMore = res.items.length >= notificationsPageSize;
     } catch (_) {
       notifications = const [];
+      notificationsHasMore = false;
     }
     notificationsLoaded = true;
     notifyListeners();
   }
 
+  /// Догрузить следующую страницу уведомлений (ленивый список).
+  Future<void> loadMoreNotifications() async {
+    if (loadingMoreNotifications || !notificationsHasMore || !isAuthed) return;
+    final offset = notifications.length;
+    loadingMoreNotifications = true;
+    notifyListeners();
+    try {
+      final res = await api.fetchNotificationsPage(limit: notificationsMorePageSize, offset: offset);
+      // Пока шёл запрос, список могли сбросить (выход/обновление) — не
+      // приклеиваем старую страницу к новому списку.
+      if (notifications.length != offset) return;
+      final known = notifications.map((n) => n.id).toSet();
+      final next = res.items.map(AppNotification.fromJson).where((n) => n.id.isEmpty || known.add(n.id));
+      notifications = [...notifications, ...next];
+      if (res.unread != null) _notificationsUnreadTotal = res.unread;
+      if (res.items.length < notificationsMorePageSize) notificationsHasMore = false;
+    } catch (_) {
+      // Кнопка «Показать ещё» останется — можно повторить.
+    } finally {
+      loadingMoreNotifications = false;
+      notifyListeners();
+    }
+  }
+
   void markNotificationRead(String id) {
+    final target = notifications.where((n) => n.id == id).firstOrNull;
     notifications = notifications.map((n) => n.id == id ? n.copyWith(isRead: true) : n).toList();
+    if (target != null && !target.isRead) {
+      final total = _notificationsUnreadTotal;
+      if (total != null && total > 0) _notificationsUnreadTotal = total - 1;
+    }
     notifyListeners();
     if (isAuthed) {
       unawaited(api.markNotificationRead(id));
@@ -1614,18 +1662,22 @@ class AppState extends ChangeNotifier {
 
   void markAllNotificationsRead() {
     notifications = notifications.map((n) => n.copyWith(isRead: true)).toList();
+    _notificationsUnreadTotal = 0;
     notifyListeners();
     if (isAuthed) {
       unawaited(api.markAllNotificationsRead());
     }
   }
 
-  /// Обновить список уведомлений с сервера (например, после push).
+  /// Обновить список уведомлений с сервера (например, после push или
+  /// pull-to-refresh): сбрасывает пагинацию на первую страницу.
   Future<void> refreshNotifications() async {
     if (!isAuthed) return;
     try {
-      final rows = await api.fetchNotifications();
-      notifications = rows.map(AppNotification.fromJson).toList();
+      final res = await api.fetchNotificationsPage(limit: notificationsPageSize, offset: 0);
+      notifications = res.items.map(AppNotification.fromJson).toList();
+      _notificationsUnreadTotal = res.unread;
+      notificationsHasMore = res.items.length >= notificationsPageSize;
       notificationsLoaded = true;
       notifyListeners();
     } catch (_) {}

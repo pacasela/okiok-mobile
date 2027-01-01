@@ -189,7 +189,20 @@ class ApiClient {
   static List<Map<String, dynamic>> asList(dynamic json) {
     dynamic src = json;
     if (src is Map) {
-      for (final key in ['data', 'items', 'listings', 'results', 'rows', 'categories', 'companies', 'regions']) {
+      for (final key in [
+        'data',
+        'items',
+        'listings',
+        'results',
+        'rows',
+        'notifications',
+        'conversations',
+        'favorites',
+        'transactions',
+        'categories',
+        'companies',
+        'regions',
+      ]) {
         if (src[key] is List) {
           src = src[key];
           break;
@@ -869,8 +882,22 @@ class ApiClient {
 
   // ─────────────────────────────── Уведомления ───────────────────────────────
 
-  Future<List<Map<String, dynamic>>> fetchNotifications() async =>
-      asList(await send('GET', '/notifications'));
+  /// Страница уведомлений: `GET /notifications?limit=&offset=` возвращает
+  /// `{notifications, unread}`; `unread` — общее число непрочитанных, включая
+  /// ещё не загруженные страницы (если сервер его не прислал — null).
+  Future<({List<Map<String, dynamic>> items, int? unread})> fetchNotificationsPage({
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final json = await send('GET', '/notifications', query: {'limit': limit, 'offset': offset});
+    final items = asList(json);
+    final unreadRaw = json is Map ? (json['unread'] ?? json['unread_count']) : null;
+    final unread = unreadRaw is num ? unreadRaw.toInt() : int.tryParse('${unreadRaw ?? ''}');
+    return (items: items, unread: unread);
+  }
+
+  Future<List<Map<String, dynamic>>> fetchNotifications({int limit = 50, int offset = 0}) async =>
+      (await fetchNotificationsPage(limit: limit, offset: offset)).items;
 
   Future<void> markNotificationRead(String id) async {
     await send('POST', '/notifications/$id/read');
